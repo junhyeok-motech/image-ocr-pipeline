@@ -12,8 +12,8 @@ report_input.json 형식 (모든 키 선택, 없는 항목은 '미보고'로 표
   "parsing": {"verified_lines": 128, "corrected_lines": 31, "unreadable": 0,
               "questions": 24, "figures_inserted": 12},
   "answers": [{"q": "1", "answer": "③", "confidence": 0.95, "note": ""}],
-  "usage": [{"role": "vision", "model": "Gemini Hydrogen", "calls": 7, "tokens": null},
-            {"role": "answer", "model": "Gemini Neon (High)", "calls": 2, "tokens": 18000}]
+  "usage": [{"role": "vision", "model": "exam-vision (flash)", "calls": 7, "tokens": null},
+            {"role": "answer", "model": "exam-answer (pro)", "calls": 2, "tokens": 18000}]
 }
 
 두 신뢰도는 출처가 다르므로 절대 합치지 않는다:
@@ -26,16 +26,17 @@ import sys
 from pathlib import Path
 
 from ._io import emit_json, read_text_any, safe_stdio
-from .preprocess import load_config
+from ._config import load_config
 
 
 def build_report(pre_dir, cfg):
     pre_dir = Path(pre_dir)
     summary = json.loads((pre_dir / "summary.json").read_text(encoding="utf-8"))
     inp_path = pre_dir / "report_input.json"
-    inp = json.loads(read_text_any(inp_path)) if inp_path.exists() else {}
-    warnings = []
-    if not inp_path.exists():
+    inp, warnings = {}, []
+    if inp_path.exists():
+        inp = json.loads(read_text_any(inp_path))
+    else:
         warnings.append("report_input.json 없음: 검증·정답·사용량이 보고되지 않았습니다")
 
     # ---- 파싱 신뢰도 ----
@@ -43,6 +44,7 @@ def build_report(pre_dir, cfg):
     low = summary.get("low_conf_lines", 0)
     pin = inp.get("parsing") or {}
     verified = pin.get("verified_lines")
+    v = min(verified or 0, low)
     parsing = {
         "ocr_lines": lines,
         "ocr_avg_conf": summary.get("avg_conf"),
@@ -50,26 +52,16 @@ def build_report(pre_dir, cfg):
         "conf_threshold": summary.get("conf_threshold"),
         "low_conf_lines": low,
         "verified_lines": verified,
-        "corrected_lines": pin.get("corrected_lines"),
-        "unreadable": pin.get("unreadable"),
-        "questions": pin.get("questions"),
-        "figures_inserted": pin.get("figures_inserted"),
+        **{k: pin.get(k) for k in ("corrected_lines", "unreadable", "questions", "figures_inserted")},
         # 저신뢰 라인 중 vision 모델이 실제로 확대 검증한 비율
-        "verification_coverage": None,
+        "verification_coverage": None if verified is None else (round(v / low, 4) if low else 1.0),
         # (고신뢰 라인 + 검증된 저신뢰 라인) / 전체 라인
-        "trusted_ratio": None,
+        "trusted_ratio": round((lines - low + v) / lines, 4) if lines else None,
     }
     if verified is None:
         warnings.append("parsing.verified_lines 미보고: 저신뢰 라인 검증 여부를 알 수 없습니다")
-        if lines:
-            parsing["trusted_ratio"] = round((lines - low) / lines, 4)
-    else:
-        v = min(verified, low)
-        parsing["verification_coverage"] = round(v / low, 4) if low else 1.0
-        if lines:
-            parsing["trusted_ratio"] = round((lines - low + v) / lines, 4)
-        if v < low:
-            warnings.append(f"저신뢰 라인 {low}개 중 {low - v}개가 검증되지 않았습니다")
+    elif v < low:
+        warnings.append(f"저신뢰 라인 {low}개 중 {low - v}개가 검증되지 않았습니다")
 
     # ---- 정답 검증 신뢰도 ----
     thr = cfg.get("answer_conf_threshold", 0.8)

@@ -1,8 +1,5 @@
 """PDF 페이지 렌더링·그림 크롭 유틸 (크로스플랫폼).
 
-macOS 전용 pdf_tools.js(PDFKit/osascript)를 pypdfium2 + Pillow로 대체.
-사용법은 원본 JS와 동일:
-
   exam-pdf-tools render <pdfPath> <outDir> [width=1600] [height=2266]
   exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRects...]
 
@@ -13,7 +10,6 @@ import re
 import sys
 from pathlib import Path
 
-import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
 
 from ._io import safe_stdio
@@ -21,6 +17,7 @@ from ._io import safe_stdio
 
 def render(pdf_path, out_dir, width=1600, height=2266):
     """PDF 전 페이지를 (width x height) 박스에 맞춰 정방향 PNG로 렌더링. 페이지 수 반환."""
+    import pypdfium2 as pdfium  # crop 은 쓰지 않으므로 여기서만 불러온다 (시작 시간 절약)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     pdf = pdfium.PdfDocument(str(pdf_path))
@@ -35,7 +32,6 @@ def render(pdf_path, out_dir, width=1600, height=2266):
             img.save(out / f"page_{i + 1}.png")
     finally:
         pdf.close()
-    print(f"Rendered {count} pages to {out}")
     return count
 
 
@@ -58,7 +54,6 @@ def crop(src_png, dst_png, x_frac, y_frac, w_frac, h_frac, white_rects=None):
             draw.rectangle([rx, ry, rx + rw - 1, ry + rh - 1], fill=(255, 255, 255))
     Path(dst_png).parent.mkdir(parents=True, exist_ok=True)
     out.save(str(dst_png))
-    print(f"Cropped {dst_png} ({cw}x{ch})")
     return cw, ch
 
 
@@ -66,9 +61,12 @@ def parse_white_rects(args):
     """whiteRects 인자 파싱. 셸마다 따옴표·쉼표 처리가 달라 형식을 가리지 않는다.
 
     '[[0,0,0.2,0.1]]' (JSON) / 0,0,0.2,0.1 / 0 0 0.2 0.1 0.5 0.5 0.1 0.1 모두 허용.
-    숫자가 4의 배수가 아니면 None.
+    숫자가 아닌 토큰이 있거나 개수가 4의 배수가 아니면 None.
     """
-    nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", " ".join(args))]
+    try:
+        nums = [float(t) for t in re.sub(r"[\[\],'\"]", " ", " ".join(args)).split()]
+    except ValueError:
+        return None
     if len(nums) % 4:
         return None
     return [nums[i:i + 4] for i in range(0, len(nums), 4)]
@@ -87,9 +85,8 @@ def main(argv=None):
                   file=sys.stderr)
             return 1
         pdf_path, out_dir = argv[1], argv[2]
-        w = int(argv[3]) if len(argv) > 3 else 1600
-        h = int(argv[4]) if len(argv) > 4 else 2266
-        render(pdf_path, out_dir, w, h)
+        count = render(pdf_path, out_dir, *map(int, argv[3:5]))
+        print(f"Rendered {count} pages to {out_dir}")
     elif cmd == "crop":
         if len(argv) < 7:
             print("Usage: exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRects...]",
@@ -101,7 +98,8 @@ def main(argv=None):
         if rects is None:
             print("whiteRects: 숫자가 4개씩(x y w h) 이어야 합니다", file=sys.stderr)
             return 1
-        crop(src, dst, x, y, w, h, rects)
+        cw, ch = crop(src, dst, x, y, w, h, rects)
+        print(f"Cropped {dst} ({cw}x{ch})")
     else:
         print(f"Unknown command: {cmd}", file=sys.stderr)
         return 1

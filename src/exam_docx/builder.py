@@ -1,8 +1,7 @@
 # encoding: utf-8
 """양일중·호곡중 A4 2단 시험지 레이아웃 strict-OOXML .docx 빌더 (크로스플랫폼).
 
-macOS Ruby 전용 exam_docx_lib.rb의 Python 포팅.
-외부 CLI(zip, xmllint) 의존 없이 표준 라이브러리 zipfile + xml.etree로 동작.
+exam_docx_lib.rb(Ruby)의 포팅. 표준 라이브러리 zipfile + xml.etree 만으로 동작한다.
 """
 import os
 import re
@@ -214,10 +213,16 @@ class ExamDocxBuilder:
     <w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{shd_xml}</w:tcPr>{safe_inner}</w:tc>
   </w:tr>
 </w:tbl>'''
-        gap_kn = "<w:keepNext/>" if keep_next else ""
-        gap = (f'<w:p><w:pPr>{gap_kn}<w:spacing w:before="0" w:after="{after_gap}"'
-               f' w:line="40" w:lineRule="exact"/></w:pPr></w:p>') if after_gap > 0 else ""
-        return tbl + gap
+        return tbl + self._gap_para(after_gap, keep_next)
+
+    @staticmethod
+    def _gap_para(after_gap, keep_next=False):
+        """표 뒤 간격용 얇은 빈 문단. after_gap 이 0 이하면 빈 문자열."""
+        if after_gap <= 0:
+            return ""
+        kn = "<w:keepNext/>" if keep_next else ""
+        return (f'<w:p><w:pPr>{kn}<w:spacing w:before="0" w:after="{after_gap}"'
+                f' w:line="40" w:lineRule="exact"/></w:pPr></w:p>')
 
     def inner_side_by_side(self, left_xml, right_xml, left_w, right_w, valign="top"):
         safe_left = self.ensure_tc_ends_with_p(left_xml)
@@ -293,9 +298,7 @@ class ExamDocxBuilder:
   <w:tblGrid>{grid}</w:tblGrid>
   {"".join(trs)}
 </w:tbl>'''
-        gap = (f'<w:p><w:pPr><w:spacing w:before="0" w:after="{after_gap}"'
-               f' w:line="40" w:lineRule="exact"/></w:pPr></w:p>') if after_gap > 0 else ""
-        return tbl + gap + (self.blank_line() if add_blank else "")
+        return tbl + self._gap_para(after_gap) + (self.blank_line() if add_blank else "")
 
     # ---- high-level exam block helpers --------------------------------------
 
@@ -303,10 +306,7 @@ class ExamDocxBuilder:
         self.body_parts.append(xml)
 
     def blank_line(self, sz=16, line=220):
-        return (f'<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}"'
-                f' w:lineRule="auto"/><w:rPr><w:rFonts w:ascii="{F_GOTHIC}" w:hAnsi="{F_GOTHIC}"'
-                f' w:eastAsia="{F_GOTHIC}" w:cs="{F_GOTHIC}"/><w:sz w:val="{sz}"/>'
-                f'<w:szCs w:val="{sz}"/></w:rPr></w:pPr></w:p>')
+        return self.para(sz=sz, line=line, jc=None, after=0, keep_lines=False)
 
     def col_break(self):
         return ('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20"'
@@ -617,7 +617,7 @@ class ExamDocxBuilder:
             doc_xml = Path(build, "word", "document.xml").read_text(encoding="utf-8")
             if re.search(r"</w:tbl>\s*</w:tc>", doc_xml):
                 raise RuntimeError("OOXML violation: table cell ends with </w:tbl> instead of <w:p>")
-            if re.search(r"<w:tc>(?:\s*<w:tcPr>.*?</w:tcPr>)?\s*</w:tc>", doc_xml, re.S):
+            if re.search(r"(?:<w:tc>|</w:tcPr>)\s*</w:tc>", doc_xml):
                 raise RuntimeError("OOXML violation: empty <w:tc> cell detected")
             for m in re.findall(r"<w:sectPr\b[^>]*>(.*?)</w:sectPr>", doc_xml, re.S):
                 if re.search(r"<w:type\b.*?<w:(?:header|footer)Reference\b", m, re.S):

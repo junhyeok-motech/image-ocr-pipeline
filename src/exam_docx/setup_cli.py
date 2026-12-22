@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import __version__
 from ._io import emit_json, safe_stdio
-from .preprocess import load_config
+from ._config import DEFAULTS, load_config
 
 PLUGIN_NAME = "exam-to-docx"
 MODEL_TIERS = ("inherit", "flash", "pro")  # Antigravity 서브에이전트 model 필드 허용값
@@ -52,8 +52,8 @@ def install_plugin(work_dir, models):
     shutil.copytree(assets_dir() / "plugin", target)
     for agent in sorted((target / "agents").glob("*.md")):
         text = agent.read_text(encoding="utf-8")
-        text = text.replace("{{vision_model}}", models["vision"])
-        text = text.replace("{{answer_model}}", models["answer"])
+        for role, tier in models.items():
+            text = text.replace("{{%s_model}}" % role, tier)
         agent.write_text(text, encoding="utf-8", newline="\n")
     return target
 
@@ -71,10 +71,12 @@ def main(argv=None):
     work = Path(a.dir).resolve()
     config_path, created = install_config(work, a.force)
     models = load_config(config_path)["models"]
-    bad = {k: v for k, v in models.items() if k in ("vision", "answer") and v not in MODEL_TIERS}
+    roles = DEFAULTS["models"]  # 역할 이름 = agents/exam-<역할>.md
+    bad = {k: v for k, v in models.items() if k not in roles or v not in MODEL_TIERS}
     if bad:
-        print(f"config.yaml 의 exam.models 값이 잘못되었습니다: {bad}\n"
-              f"허용값: {', '.join(MODEL_TIERS)} (Antigravity 서브에이전트 모델 등급)", file=sys.stderr)
+        print(f"config.yaml 의 exam.models 가 잘못되었습니다: {bad}\n"
+              f"역할: {', '.join(roles)} / 허용값: {', '.join(MODEL_TIERS)} "
+              f"(Antigravity 서브에이전트 모델 등급)", file=sys.stderr)
         return 1
     plugin_dir = install_plugin(work, models)
 
@@ -83,12 +85,12 @@ def main(argv=None):
         "work_dir": str(work),
         "plugin_dir": str(plugin_dir),
         "skills": sorted(d.name for d in (plugin_dir / "skills").iterdir() if d.is_dir()),
-        "agents": {"exam-vision": models["vision"], "exam-answer": models["answer"]},
+        "agents": {f"exam-{role}": tier for role, tier in models.items()},
         "config": str(config_path),
         "config_created": created,
     }
     print(f"[plugin] {plugin_dir}", file=sys.stderr)
-    print(f"[agents] exam-vision={models['vision']} exam-answer={models['answer']}", file=sys.stderr)
+    print("[agents] " + " ".join(f"{k}={v}" for k, v in result["agents"].items()), file=sys.stderr)
     print(f"[config] {config_path} ({'created' if created else 'kept existing'})", file=sys.stderr)
     print("[next] 새 대화를 열고 /exam-to-docx 를 입력하세요", file=sys.stderr)
     if a.json:

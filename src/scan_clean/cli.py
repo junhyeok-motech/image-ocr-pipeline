@@ -9,7 +9,6 @@
 처리 완료한 파일은 <scans>/<name>.done 마커를 남기고 다음 실행 때 건너뜀.
 """
 import argparse
-import json
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -17,9 +16,13 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 
-from exam_docx._io import emit_json, read_text_any, safe_stdio
+from exam_docx._config import DEFAULTS as EXAM_DEFAULTS
+from exam_docx._config import overlay, read_yaml
+from exam_docx._image import imread_unicode as _imread
+from exam_docx._image import imwrite_unicode as _imwrite
+from exam_docx._image import make_engine, ocr_result_boxes
+from exam_docx._io import emit_json, safe_stdio
 
 from . import __version__
 
@@ -39,39 +42,18 @@ _engine = None
 _blank = None
 
 
-def _imread(path):
-    """한글 등 비ASCII 경로에서도 동작하는 imread (Windows cv2.imread 한계 우회)"""
-    data = np.fromfile(str(path), dtype=np.uint8)
-    return cv2.imdecode(data, cv2.IMREAD_COLOR)
-
-
-def _imwrite(path, img):
-    ok, buf = cv2.imencode(Path(path).suffix, img)
-    if not ok:
-        return False
-    buf.tofile(str(path))
-    return True
-
-
-def _init(blank_path):
+def _init(blank_path, lang):
     """워커 프로세스마다 OCR 엔진·원안 1회 로드"""
     global _engine, _blank
     safe_stdio()  # 워커는 별도 프로세스라 다시 적용해야 로그 인코딩이 섞이지 않음
-    from rapidocr import RapidOCR
-    _engine = RapidOCR()
+    # 시험지 언어의 인식 모델을 써야 한다: 기본(중국어) 모델은 한글 줄의 점수가 낮아
+    # 박스가 버려지고, 보호받지 못한 인쇄 글자가 필기로 지워진다.
+    _engine = make_engine(lang)
     _blank = _imread(blank_path) if blank_path else None
 
 
 def ocr_boxes(img):
-    result = _engine(img)
-    boxes = []
-    if result is not None and result.boxes is not None:
-        for pts in result.boxes:
-            pts = np.array(pts, dtype=np.int32)
-            x1, y1 = pts.min(axis=0)
-            x2, y2 = pts.max(axis=0)
-            boxes.append((int(x1), int(y1), int(x2), int(y2)))
-    return boxes
+    return ocr_result_boxes(_engine(img))
 
 
 def clean_one(img, dark_thr, pad):
@@ -117,10 +99,10 @@ def _work(args):
 
 
 def load_config(path):
-    cfg = dict(DEFAULTS)
-    p = Path(path)
-    if p.exists():
-        cfg.update(yaml.safe_load(read_text_any(p)) or {})
+    """config.yaml 의 최상위 키. OCR 언어는 exam-preprocess 와 같은 exam.ocr_lang 을 쓴다."""
+    raw = read_yaml(path)
+    cfg = overlay(DEFAULTS, {k: v for k, v in raw.items() if k != "exam"})
+    cfg["ocr_lang"] = (raw.get("exam") or {}).get("ocr_lang") or EXAM_DEFAULTS["ocr_lang"]
     return cfg
 
 
@@ -151,7 +133,7 @@ def main(argv=None):
     src_dir = Path(cfg["scans"])
     out_dir = Path(cfg["out"])
     if not src_dir.is_dir():
-        print(json.dumps({"error": "scans dir not found", "path": str(src_dir)}, ensure_ascii=True), file=sys.stderr)
+        emit_json({"error": "scans dir not found", "path": str(src_dir)}, file=sys.stderr)
         return 1
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -171,7 +153,7 @@ def main(argv=None):
         n = len(todo)
         jobs = [(f, out_dir / (f.stem + ".png"), cfg["dark"], cfg["pad"]) for f in todo]
         with ProcessPoolExecutor(max_workers=max(1, int(cfg["concurrency"])),
-                                 initializer=_init, initargs=(cfg["blank"],)) as ex:
+                                 initializer=_init, initargs=(cfg["blank"], cfg["ocr_lang"])) as ex:
             for i, r in enumerate(ex.map(_work, jobs), 1):
                 report["files"].append(r)
                 elapsed = time.time() - t0

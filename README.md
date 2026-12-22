@@ -39,7 +39,7 @@ exam-setup
 3. 에이전트가 미처리 PDF를 찾아 변환하고, 마지막에 보고서를 보여준다.
 
 보고서에는 결과 파일 위치, 파싱 신뢰도(글자를 맞게 옮겼는가), 정답 검증 신뢰도(정답이 맞는가),
-사람이 확인해야 할 문항, 모델 사용량이 나뉘어 나온다. 이미 변환한 PDF는 건너뛴다.
+사람이 확인해야 할 문항, 모델 사용량이 나뉘어 나온다. 이미 전처리한 PDF는 OCR을 다시 하지 않는다.
 
 ## 설정 (config.yaml)
 
@@ -88,7 +88,7 @@ exam-report exam_out/<시험지명>           # 최종 보고서
 scan-clean --scans scans --out cleaned --json   # 필기 제거
 ```
 
-- 진행 로그는 stderr, stdout 은 `--json` 요약 전용이다.
+- `exam-preprocess` · `exam-setup` · `scan-clean` 은 진행 로그를 stderr 로 내고, stdout 에는 `--json` 요약만 쓴다.
 - 출력은 UTF-8 로 고정되고 요약 JSON 은 ASCII 로 이스케이프되어, 운영체제나 콘솔 설정과 무관하게 읽힌다.
 - 인자에 따옴표나 JSON 이 필요 없어 PowerShell · bash · zsh · cmd 에서 같은 명령을 쓴다.
 - 처리한 입력에는 `.done` 마커가 생겨 다음 실행 때 건너뛴다. `--force` 로 다시 처리한다.

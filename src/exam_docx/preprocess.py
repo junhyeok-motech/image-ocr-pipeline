@@ -17,7 +17,6 @@ pdf 를 생략하면 config 의 exam.inbox 폴더에 있는 미처리 PDF 를 �
 stdout은 --json 요약 전용, 진행 로그는 stderr.
 """
 import argparse
-import contextlib
 import json
 import sys
 import time
@@ -25,59 +24,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 
 from . import pdf_tools
-from ._io import emit_json, read_text_any, safe_stdio
-
-DEFAULTS = {
-    "inbox": ".",             # 파일을 지정하지 않았을 때 PDF 를 찾는 폴더
-    "out": "exam_out",        # 전처리 결과 폴더
-    "docx_out": "output",     # 최종 .docx 폴더
-    "render_width": 1600,
-    "render_height": 2266,
-    "conf_threshold": 0.85,   # 이 미만이면 저신뢰(확대 검증 대상)로 플래그
-    "fig_min_area": 0.005,    # 페이지 면적 대비 그림 후보 최소 비율
-    "ocr_lang": "korean",     # OCR 인식 언어 (korean/ch/en/japan ...)
-    "answer_conf_threshold": 0.8,  # 정답 신뢰도. 미만이면 사람 확인 필요로 표시
-    "models": {               # Antigravity 서브에이전트 모델 등급 (inherit/flash/pro)
-        "vision": "flash",    # 이미지 판독·검수 (exam-vision)
-        "answer": "pro",      # 정답·해설 작성·검증 (exam-answer)
-    },
-}
-
-
-def make_engine(lang="korean"):
-    """언어별 RapidOCR 엔진 생성. 한국어 등 비중국어 모델은 첫 실행 시 1회 다운로드."""
-    from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
-    if lang in (None, "", "ch", "default"):
-        return RapidOCR()
-    return RapidOCR(params={
-        "Rec.lang_type": getattr(LangRec, lang.upper()),
-        "Rec.ocr_version": OCRVersion.PPOCRV4,
-        "Rec.model_type": ModelType.MOBILE,
-    })
-
-
-def load_config(path="config.yaml"):
-    cfg = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
-    p = Path(path)
-    if p.exists():
-        raw = yaml.safe_load(read_text_any(p)) or {}
-        exam = raw.get("exam") or {}
-        for k, v in exam.items():
-            if k == "models" and isinstance(v, dict):
-                cfg["models"].update(v)
-            else:
-                cfg[k] = v
-    return cfg
-
-
-def imread_unicode(path):
-    """한글 등 비ASCII 경로에서도 동작하는 imread (Windows cv2.imread 한계 우회)."""
-    data = np.fromfile(str(path), dtype=np.uint8)
-    return cv2.imdecode(data, cv2.IMREAD_COLOR)
-
+from ._config import DEFAULTS, load_config  # noqa: F401  (preprocess.load_config 로도 쓰인다)
+from ._image import imread_unicode, imwrite_unicode, make_engine, ocr_result_boxes
+from ._io import emit_json, safe_stdio
 
 def detect_figures(img, text_boxes, min_area_frac):
     """텍스트 박스를 제외한 영역에서 그림(삽화·그래프·표) 후보 사각형을 찾는다.
@@ -96,12 +47,12 @@ def detect_figures(img, text_boxes, min_area_frac):
     ver = cv2.morphologyEx(cv2.dilate(content, np.ones((1, 5), np.uint8)), cv2.MORPH_OPEN, vk)
     long_lines = cv2.dilate(cv2.bitwise_or(hor, ver), np.ones((9, 9), np.uint8))
 
-    # 페이지 전체를 가로지르는 구분선(단 구분선·외곽 테두리)은 끊긴 스캔에서도 잡히도록
-    # 투영으로 찾아 페이지 끝까지 벽으로 세운다. 그림 후보는 이 벽을 넘지 못한다.
-    walls = np.zeros((h, w), np.uint8)
-    # 스캔이 조금만 기울어도 직선이 한 열/행에 모이지 않으므로 smear 폭만큼 번지게 한 뒤 센다
+    # 페이지를 세로로 가로지르는 구분선(단 구분선·좌우 테두리)은 끊긴 스캔에서도 잡히도록
+    # 열 방향 투영으로 찾아 페이지 끝까지 벽으로 세운다. 그림 후보는 이 벽을 넘지 못한다.
+    # 스캔이 조금만 기울어도 직선이 한 열에 모이지 않으므로 smear 폭만큼 번지게 한 뒤 센다
     # (실측: 구분선 0.83~0.88, 일반 본문 약 0.25).
-    # 세로선만 벽으로 쓴다: 가로 방향은 양쪽 단의 본문 줄이 같은 높이에 놓여 오탐한다.
+    # 가로 방향은 양쪽 단의 본문 줄이 같은 높이에 놓여 오탐하므로 벽으로 쓰지 않는다.
+    walls = np.zeros((h, w), np.uint8)
     smear = max(9, int(w * 0.016))
     col_ink = (cv2.dilate(content, np.ones((1, smear), np.uint8)) > 0).sum(axis=0)
     band = smear // 2 + 2
@@ -159,9 +110,8 @@ def write_overview(img, figures, path, width=800):
         cv2.putText(canvas, str(i), (p1[0] + 8, p1[1] + int(w * 0.032)),
                     cv2.FONT_HERSHEY_SIMPLEX, w / 900, (0, 0, 255), max(3, w // 320))
     small = cv2.resize(canvas, (width, round(width * h / w)), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".png", small)
-    if ok:
-        buf.tofile(str(path))
+    if not imwrite_unicode(path, small):
+        raise ValueError(f"cannot write overview: {path}")
 
 
 def _merge_overlapping(rects):
@@ -186,22 +136,16 @@ def _merge_overlapping(rects):
 
 def ocr_page(engine, img, conf_threshold, fig_min_area):
     result = engine(img)
-    lines = []
-    boxes = []
-    if result is not None and result.boxes is not None:
-        for pts, txt, score in zip(result.boxes, result.txts, result.scores):
-            pts = np.array(pts, dtype=np.int32)
-            x1, y1 = pts.min(axis=0)
-            x2, y2 = pts.max(axis=0)
-            box = [int(x1), int(y1), int(x2), int(y2)]
-            boxes.append(box)
-            lines.append({"text": str(txt), "box": box, "conf": round(float(score), 4)})
+    boxes = ocr_result_boxes(result)
+    lines = [{"text": str(txt), "box": box, "conf": round(float(score), 4)}
+             for box, txt, score in zip(boxes, result.txts, result.scores)] if boxes else []
     low_conf = [i for i, ln in enumerate(lines) if ln["conf"] < conf_threshold]
     figures = detect_figures(img, boxes, fig_min_area)
     return lines, low_conf, figures
 
 
-def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
+def preprocess(pdf_path, cfg, limit=None, force=False):
+    log = sys.stderr  # stdout 은 --json 요약 전용
     pdf_path = Path(pdf_path)
     out_dir = Path(cfg["out"]) / pdf_path.stem
     done_marker = out_dir / ".done"
@@ -213,18 +157,11 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
 
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
-    with contextlib.redirect_stdout(log):  # stdout은 --json 요약 전용
-        n_pages = pdf_tools.render(pdf_path, out_dir, cfg["render_width"], cfg["render_height"])
-    pages = sorted(out_dir.glob("page_*.png"),
-                   key=lambda p: int(p.stem.split("_")[1]))
-    if limit:
-        pages = pages[:limit]
+    n_pages = pdf_tools.render(pdf_path, out_dir, cfg["render_width"], cfg["render_height"])
+    pages = [out_dir / f"page_{i}.png" for i in range(1, min(n_pages, limit or n_pages) + 1)]
 
     engine = make_engine(cfg["ocr_lang"])
 
-    total_lines = 0
-    total_low = 0
-    total_figs = 0
     confs = []
     page_reports = []
     for i, png in enumerate(pages, 1):
@@ -246,9 +183,6 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
         }
         png.with_suffix(".json").write_text(
             json.dumps(page_json, ensure_ascii=False, indent=1), encoding="utf-8")
-        total_lines += len(lines)
-        total_low += len(low_conf)
-        total_figs += len(figures)
         confs.extend(ln["conf"] for ln in lines)
         page_reports.append({"page": i, "lines": len(lines),
                              "low_conf": len(low_conf), "figures": len(figures)})
@@ -260,11 +194,11 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
         "out": str(out_dir),
         "pages_rendered": n_pages,
         "pages_ocr": len(pages),
-        "lines": total_lines,
-        "low_conf_lines": total_low,
+        "lines": len(confs),
+        "low_conf_lines": sum(p["low_conf"] for p in page_reports),
         "avg_conf": round(float(np.mean(confs)), 4) if confs else None,
         "min_conf": round(float(np.min(confs)), 4) if confs else None,
-        "figures": total_figs,
+        "figures": sum(p["figures"] for p in page_reports),
         "conf_threshold": cfg["conf_threshold"],
         "models": cfg["models"],
         "elapsed_s": round(time.time() - t0, 1),
@@ -275,8 +209,8 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
         json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     if not limit:
         done_marker.touch()
-    print(f"[done] pages={len(pages)} lines={total_lines} low_conf={total_low} "
-          f"figures={total_figs} elapsed={summary['elapsed_s']}s", file=log)
+    print(f"[done] pages={len(pages)} lines={summary['lines']} low_conf={summary['low_conf_lines']} "
+          f"figures={summary['figures']} elapsed={summary['elapsed_s']}s", file=log)
     return summary
 
 
@@ -298,7 +232,7 @@ def main(argv=None):
     if a.pdf is None:
         return _run_inbox(cfg, a)
     if not Path(a.pdf).is_file():
-        print(json.dumps({"error": "pdf not found", "path": a.pdf}, ensure_ascii=True), file=sys.stderr)
+        emit_json({"error": "pdf not found", "path": a.pdf}, file=sys.stderr)
         return 1
     summary = preprocess(a.pdf, cfg, limit=a.limit, force=a.force)
     if a.json:
@@ -310,8 +244,7 @@ def _run_inbox(cfg, a):
     """inbox 폴더의 PDF 를 이름순으로 전부 처리한다. 끝난 것은 .done 으로 건너뛴다."""
     inbox = Path(cfg["inbox"])
     if not inbox.is_dir():
-        print(json.dumps({"error": "inbox dir not found", "path": str(inbox)}, ensure_ascii=True),
-              file=sys.stderr)
+        emit_json({"error": "inbox dir not found", "path": str(inbox)}, file=sys.stderr)
         return 1
     pdfs = sorted(f for f in inbox.iterdir() if f.is_file() and f.suffix.lower() == ".pdf")
     if not pdfs:

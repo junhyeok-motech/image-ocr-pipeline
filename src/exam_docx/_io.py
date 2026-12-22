@@ -28,6 +28,9 @@ def read_text_any(path):
     return data.decode("utf-8-sig")
 
 
-def emit_json(obj):
-    """에이전트 파싱용 요약 JSON. ASCII 이스케이프라 어떤 콘솔 인코딩에서도 안전."""
-    print(json.dumps(obj, ensure_ascii=True))
+def emit_json(obj, file=None):
+    """에이전트 파싱용 JSON 한 줄. ASCII 이스케이프라 어떤 콘솔 인코딩에서도 안전.
+
+    file 기본은 stdout(요약). 오류 객체는 file=sys.stderr 로 보낸다.
+    """
+    print(json.dumps(obj, ensure_ascii=True), file=file)

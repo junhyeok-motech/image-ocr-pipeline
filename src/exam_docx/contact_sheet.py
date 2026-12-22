@@ -1,8 +1,5 @@
 """크롭한 삽화 PNG들을 1장의 컨택트 시트로 묶는 유틸 (크로스플랫폼).
 
-macOS 전용 contact_sheet.js(CoreGraphics/osascript)를 Pillow로 대체.
-사용법은 원본 JS와 동일:
-
   exam-contact-sheet <figsDir> <outPng> [cols=3]
 """
 import math
@@ -19,11 +16,13 @@ MARGIN = 18
 
 
 def build(figs_dir, out_png, cols=3):
-    """figsDir의 PNG들을 cols열 그리드로 배치해 outPng로 저장. (W, H, 파일명들) 반환."""
+    """figsDir의 PNG들을 cols열 그리드로 배치해 outPng로 저장. (W, H, 파일명들) 반환.
+
+    PNG 가 하나도 없으면 None.
+    """
     names = sorted(p.name for p in Path(figs_dir).iterdir()
                    if p.suffix.lower() == ".png")
     if not names:
-        print(f"No PNG files found in {figs_dir}")
         return None
     cols = max(1, cols)
     rows = math.ceil(len(names) / cols)
@@ -46,8 +45,6 @@ def build(figs_dir, out_png, cols=3):
 
     Path(out_png).parent.mkdir(parents=True, exist_ok=True)
     canvas.save(str(out_png))
-    print(f"Contact sheet saved: {out_png} ({W}x{H}, {len(names)} figures, "
-          f"row-major: {', '.join(names)})")
     return W, H, names
 
 
@@ -58,7 +55,13 @@ def main(argv=None):
         print("Usage: exam-contact-sheet <figsDir> <outPng> [cols=3]", file=sys.stderr)
         return 1
     cols = int(argv[2]) if len(argv) > 2 else 3
-    build(argv[0], argv[1], cols)
+    built = build(argv[0], argv[1], cols)
+    if built is None:
+        print(f"No PNG files found in {argv[0]}", file=sys.stderr)
+        return 1
+    W, H, names = built
+    print(f"Contact sheet saved: {argv[1]} ({W}x{H}, {len(names)} figures, "
+          f"row-major: {', '.join(names)})")
     return 0
 
 
