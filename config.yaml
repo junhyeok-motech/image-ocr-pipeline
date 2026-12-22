@@ -6,3 +6,16 @@ concurrency: 2        # 동시 처리 프로세스 수
 dark: 160             # 어두운 픽셀 임계값 (0-255). 연필이 안 지워지면 올림
 pad: 2                # 인쇄 글자 보호 박스 여유 px
 force: false          # true 면 .done 무시하고 전부 재처리
+
+# exam-to-docx 파이프라인 설정 (exam-preprocess / SKILL.md가 읽음)
+exam:
+  out: exam_out            # 전처리 결과 폴더 (페이지 PNG + OCR JSON + summary)
+  docx_out: output         # 최종 .docx 저장 폴더
+  render_width: 1600       # 페이지 렌더링 크기
+  render_height: 2266
+  conf_threshold: 0.85     # OCR 신뢰도. 미만이면 확대 검증 대상으로 플래그
+  ocr_lang: korean         # OCR 인식 언어 (첫 실행 시 모델 1회 다운로드)
+  fig_min_area: 0.005      # 페이지 면적 대비 그림 후보 최소 비율
+  models:
+    vision: "Gemini Hydrogen"     # 이미지 판독·크롭 검수용 하위 모델 (저비용)
+    answer: "Gemini Neon (High)"  # 정답·해설 작성·검증용 상위 모델

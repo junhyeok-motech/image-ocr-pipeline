@@ -1,21 +1,30 @@
 [project]
-name = "scan-clean"
-version = "0.1.0"
-description = "스캔한 시험지에서 필기를 제거하고 원안으로 복원"
-requires-python = ">=3.10"
+name = "image-ocr-pipeline"
+version = "0.2.0"
+description = "스캔 시험지 파이프라인: 필기 제거(scan-clean) + PDF 렌더링/크롭 + 시험지 .docx 빌더 (크로스플랫폼)"
+requires-python = ">=3.10,<3.14"
 dependencies = [
   "opencv-python-headless>=4.8",
   "numpy>=1.24",
-  "rapidocr-onnxruntime>=1.3",
   "pyyaml>=6",
+  "pypdfium2>=4.30",
+  "pillow>=10",
+  "rapidocr>=3.10.1",
+  "onnxruntime>=1.23.2",
 ]
 
 [project.scripts]
 scan-clean = "scan_clean.cli:main"
+exam-pdf-tools = "exam_docx.pdf_tools:main"
+exam-preprocess = "exam_docx.preprocess:main"
+exam-contact-sheet = "exam_docx.contact_sheet:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/scan_clean"]
+packages = ["src/scan_clean", "src/exam_docx"]

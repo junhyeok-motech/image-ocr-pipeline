@@ -37,22 +37,37 @@ _engine = None
 _blank = None
 
 
+def _imread(path):
+    """한글 등 비ASCII 경로에서도 동작하는 imread (Windows cv2.imread 한계 우회)"""
+    data = np.fromfile(str(path), dtype=np.uint8)
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
+def _imwrite(path, img):
+    ok, buf = cv2.imencode(Path(path).suffix, img)
+    if not ok:
+        return False
+    buf.tofile(str(path))
+    return True
+
+
 def _init(blank_path):
     """워커 프로세스마다 OCR 엔진·원안 1회 로드"""
     global _engine, _blank
-    from rapidocr_onnxruntime import RapidOCR
+    from rapidocr import RapidOCR
     _engine = RapidOCR()
-    _blank = cv2.imread(blank_path) if blank_path else None
+    _blank = _imread(blank_path) if blank_path else None
 
 
 def ocr_boxes(img):
-    result, _ = _engine(img)
+    result = _engine(img)
     boxes = []
-    for item in result or []:
-        pts = np.array(item[0], dtype=np.int32)
-        x1, y1 = pts.min(axis=0)
-        x2, y2 = pts.max(axis=0)
-        boxes.append((int(x1), int(y1), int(x2), int(y2)))
+    if result is not None and result.boxes is not None:
+        for pts in result.boxes:
+            pts = np.array(pts, dtype=np.int32)
+            x1, y1 = pts.min(axis=0)
+            x2, y2 = pts.max(axis=0)
+            boxes.append((int(x1), int(y1), int(x2), int(y2)))
     return boxes
 
 
@@ -86,11 +101,12 @@ def _work(args):
     """워커: (src, dst, dark, pad) → 결과 dict. 성공 시 .done 마커 생성"""
     src, dst, dark, pad = args
     try:
-        img = cv2.imread(str(src))
+        img = _imread(src)
         if img is None:
             raise ValueError("cannot read")
         out, stats = clean_one(img, dark, pad)
-        cv2.imwrite(str(dst), out)
+        if not _imwrite(dst, out):
+            raise ValueError("cannot write")
         src.with_suffix(src.suffix + ".done").touch()
         return {"in": src.name, "out": dst.name, **stats}
     except Exception as e:

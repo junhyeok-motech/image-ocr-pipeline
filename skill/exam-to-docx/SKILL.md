@@ -1,0 +1,127 @@
+---
+name: exam-to-docx
+description: >-
+  한국 중·고등학교 시험지 PDF/스캔본을 양일중·호곡중 스타일의 A4 2단 워드 문서(.docx)로
+  정밀 변환하고, 마지막 1페이지에 정답표와 문항별 해설을 작성할 때 사용합니다.
+  사용자가 "시험지 워드로 변환", "시험지 타이핑", "시험지 양식 복원" 등을 요청하면 활성화합니다.
+---
+
+# 시험지 PDF → 워드 문서(.docx) 변환 스킬 (크로스플랫폼)
+
+변환할 시험지 PDF 1개만 받아 고품질 워드 시험지와 1페이지 정답·해설을 생성하는 표준 절차입니다.
+모든 도구는 Python 기반(uv tool)이며 Windows/macOS/Linux에서 동일하게 동작합니다.
+
+---
+
+## 0. 설치 확인
+
+```
+exam-preprocess --help
+```
+
+없으면:
+
+```
+uv tool install git+https://github.com/junhyeok-motech/image-ocr-pipeline
+```
+
+(uv가 없으면 먼저 https://astral.sh/uv 설치. 설치되는 명령: `exam-preprocess`,
+`exam-pdf-tools`, `exam-contact-sheet`, `scan-clean`)
+
+## 1. 설정 로드 (config.yaml)
+
+작업 폴더의 `config.yaml`의 `exam:` 섹션을 먼저 읽습니다. 사용자가 보고 수정하는 파일이므로
+**여기 지정된 값(모델·경로)을 임의 변경하지 않고 그대로 따릅니다.**
+
+- `exam.models.vision`: 이미지 판독·크롭 검수용 **하위 모델** (예: `Gemini Hydrogen`)
+- `exam.models.answer`: 정답·해설 작성·검증용 **상위 모델** (예: `Gemini Neon (High)`)
+- `exam.out` / `exam.docx_out`: 전처리 결과·최종 .docx 기본 경로
+- `exam.conf_threshold`: OCR 저신뢰 판정 기준
+
+**역할 분리 (필수)**: 페이지·크롭 이미지를 읽는 모든 작업은 `invoke_subagent`에
+`Model: "<exam.models.vision>"`을 명시해 하위 모델로 수행하고, 정답·해설의 풀이·검증은
+`Model: "<exam.models.answer>"`로 수행합니다. 상위 모델에 이미지를 직접 읽히지 않습니다.
+
+## 2. OCR 전처리 (토큰 최적화의 핵심, 필수 선행)
+
+```
+exam-preprocess <시험지.pdf> --json
+```
+
+- 결과: `exam_out/<시험지명>/page_N.png`(렌더링), `page_N.json`(OCR 초안), `summary.json`
+- 이미 처리된 PDF는 `.done` 마커로 건너뜁니다. 재처리는 `--force`.
+- stdout의 JSON 요약만 읽습니다 (진행 로그는 stderr).
+
+**전사 작업 규칙 — 이미지 전체 읽기 금지:**
+
+1. 전사 초안은 `page_N.json`의 `lines[].text`를 사용한다. 페이지 이미지를 처음부터
+   읽지 않는다.
+2. `low_conf` 인덱스의 라인, 원문자(ⓐ·㉠·①)·특수기호 의심 라인, 밑줄/굵게 서식이
+   필요한 영역만 `exam-pdf-tools crop`으로 확대 크롭해 **vision 모델**로 1회 묶음 검증한다.
+3. `figures`는 그림(삽화·그래프·표) 후보의 정규화 [x,y,w,h]다. 이 좌표로
+   `exam-pdf-tools crop`을 바로 호출한다 (좌표를 눈으로 다시 잡지 않는다).
+4. 전사 세부 규칙(원문 절대 유지, 필기 제외, 원문자 적극 판독)은
+   [references/typing_rules.md](./references/typing_rules.md)를 엄격히 따른다.
+5. 필기가 심해 OCR 품질이 낮으면(평균 conf < 0.7) `scan-clean`으로 필기를 먼저 지운 뒤
+   재전처리를 고려한다.
+
+## 3. 그림 크롭 및 검수
+
+```
+exam-pdf-tools crop <page.png> <fig.png> <x> <y> <w> <h> '[[0.0,0.0,0.22,0.11]]'
+exam-contact-sheet <figsDir> <sheet.png> 3
+```
+
+- 모서리에 필기·채점 선이 걸치면 whiteRects(크롭 결과 기준 정규화 [x,y,w,h])로 지웁니다.
+- 삽화가 2개 이상이면 컨택트 시트 1장으로 **vision 모델이 단 1회** 검수합니다.
+  낱장 반복 조회 금지.
+
+## 4. 워드 문서(.docx) 생성
+
+Python으로 `exam_docx.builder.ExamDocxBuilder`를 사용합니다 (외부 CLI 불필요,
+표준 라이브러리 zip/XML 검증 내장):
+
+```python
+from exam_docx.builder import ExamDocxBuilder
+b = ExamDocxBuilder(header_prefix="2026학년도 2학년 2학기 2차 정기시험",
+                    school_subject="양일중학교 과학", exam_date="2026년 12월 8일 3교시 시행",
+                    assets_dir="exam_out/figs")
+b.add(b.q_stem("1. 다음 설명으로 옳은 것은? [4점]"))
+b.add(b.bogi_box(["ㄱ. ...", "ㄴ. ..."]))
+b.add(b.choice_grid_5("①", "②", "③", "④", "⑤"))
+b.set_answer_key_page(answers=[("1", "①"), ...], explanations=[("1. [정답 ①]", "..."), ...])
+b.save("output/시험지명.docx")
+```
+
+- 레이아웃 스펙(A4 2단, 머리글/바닥글, 글꼴, keep_next 묶음)은 빌더가 자동 보장합니다.
+- 최종 .docx는 `config.yaml`의 `exam.docx_out` 폴더에 저장합니다 (사용자 지정 경로 우선).
+- `save()`가 OOXML 스키마 검증을 통과하지 못하면 예외를 던지므로, 성공 메시지
+  (`Saved valid OOXML docx: ...`)를 확인합니다.
+
+## 5. 정답 및 해설 (상위 모델 전용)
+
+- 정답표·해설 작성과 검증은 **반드시 `exam.models.answer` 모델**로 수행합니다.
+  전사가 끝난 텍스트만 입력하므로 이미지 토큰이 들지 않습니다.
+- 모든 정답은 학생 채점 흔적에 의존하지 않고 지문과 교과 지식으로 직접 검증하며,
+  배점 합계가 만점과 일치하는지 확인합니다.
+- 마지막 페이지 규격: 상단 1단 정답표(회색 헤더 2줄 그리드) + 연속 구역 2단 해설,
+  `col_break`로 좌우 균형, 정확히 1페이지 (빌더 `set_answer_key_page`가 처리).
+
+## 6. 최종 보고 (필수)
+
+작업 종료 시 사용자에게 다음을 **반드시 한 번에 보고**합니다:
+
+1. **결과 폴더**: 전처리 폴더(`exam_out/<시험지명>/`)와 최종 .docx 경로
+2. **처리 내역**: 처리/건너뜀(.done) 페이지 수, 전사 문항 수, 삽입 그림 수
+3. **confidence**: `summary.json`의 avg_conf / min_conf / low_conf_lines 수와
+   확대 검증으로 교정한 라인 수, `[판독 불가]` 표기 수
+4. **총 사용량**: 이번 작업에서 사용한 모델 호출 횟수를 모델별로 집계
+   (vision 모델 이미지 읽기 N회, answer 모델 호출 N회), 환경이 토큰 수를 제공하면
+   토큰 수도 함께 보고
+
+## 규칙 요약
+
+- stdout의 JSON만 읽는다. 전처리 JSON이 있는 한 페이지 이미지 전체를 읽지 않는다.
+- 이미지를 읽는 호출은 vision 모델, 정답 검증은 answer 모델 — config.yaml 기준.
+- 중간 산출물(크롭 PNG, 임시 스크립트)은 임시 폴더에서 작업하고 종료 시 정리한다.
+- 결과 품질의 최종 판단은 사용자에게 맡긴다.
