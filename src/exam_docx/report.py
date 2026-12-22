@@ -5,6 +5,7 @@
 <전처리폴더>(exam_out/<시험지명>)의 summary.json(전처리가 기록)과
 report_input.json(에이전트가 작성)을 합쳐 고정 형식의 보고서를 만든다.
 같은 폴더에 report.md / report.json 을 남기고, stdout 으로 Markdown(또는 --json)을 출력한다.
+report_input.json 의 docx 파일이 실제로 있으면 변환 완료 마커 .done 을 만든다 (없으면 지운다).
 
 report_input.json 형식 (모든 키 선택, 없는 항목은 '미보고'로 표시):
 {
@@ -85,6 +86,10 @@ def build_report(pre_dir, cfg):
         warnings.append(f"confidence 가 없는 정답 {len(ans_in) - len(confs)}개 (사람 확인 필요에 포함)")
 
     # ---- 사용량 ----
+    if not inp.get("docx"):
+        warnings.append("docx 미보고: 변환이 끝나지 않은 것으로 처리합니다 (.done 없음)")
+    elif not Path(inp["docx"]).is_file():
+        warnings.append(f"최종 문서가 없습니다: {inp['docx']} (.done 없음)")
     usage = inp.get("usage") or []
     if not usage:
         warnings.append("usage 미보고: 모델 사용량을 알 수 없습니다")
@@ -94,7 +99,8 @@ def build_report(pre_dir, cfg):
         "result": {
             "preprocess_dir": str(pre_dir),
             "docx": inp.get("docx"),
-            "done": (pre_dir / ".done").exists(),
+            # 최종 문서가 실제로 있을 때만 완료. main() 이 이 값으로 .done 마커를 만든다
+            "done": bool(inp.get("docx")) and Path(inp["docx"]).is_file(),
             "pages": summary.get("pages_ocr"),
             "figure_candidates": summary.get("figures"),
             "preprocess_elapsed_s": summary.get("elapsed_s"),
@@ -119,7 +125,7 @@ def to_markdown(r):
     out = [f"# 변환 보고서: {r['pdf']}", ""]
     out += ["## 1. 결과",
             f"- 최종 문서: {_val(res['docx'])}",
-            f"- 전처리 폴더: {res['preprocess_dir']} (완료 마커 .done: {'있음' if res['done'] else '없음'})",
+            f"- 전처리 폴더: {res['preprocess_dir']} ({'변환 완료' if res['done'] else '미완료'})",
             f"- 처리 페이지: {_val(res['pages'])}쪽, 전사 문항: {_val(p['questions'])}, "
             f"삽입 그림: {_val(p['figures_inserted'])} (후보 {_val(res['figure_candidates'])})",
             ""]
@@ -170,6 +176,11 @@ def main(argv=None):
     md = to_markdown(report)
     (pre / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     (pre / "report.md").write_text(md, encoding="utf-8")
+    done = pre / ".done"
+    if report["result"]["done"]:
+        done.touch()
+    else:
+        done.unlink(missing_ok=True)
     if a.json:
         emit_json(report)
     else:

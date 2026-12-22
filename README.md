@@ -103,7 +103,8 @@ scan-clean --scans scans --out cleaned --json   # 필기 제거
 - `exam-preprocess` · `exam-setup` · `scan-clean` 은 진행 로그를 stderr 로 내고, stdout 에는 `--json` 요약만 쓴다.
 - 출력은 UTF-8 로 고정되고 요약 JSON 은 ASCII 로 이스케이프되어, 운영체제나 콘솔 설정과 무관하게 읽힌다.
 - 인자에 따옴표나 JSON 이 필요 없어 PowerShell · bash · zsh · cmd 에서 같은 명령을 쓴다.
-- 처리한 입력에는 `.done` 마커가 생겨 다음 실행 때 건너뛴다. `--force` 로 다시 처리한다.
+- 결과 폴더의 `.preprocessed` 는 OCR 전처리가 끝났다는 표시, `.done` 은 docx 와 보고서까지 끝났다는 표시다.
+  전처리는 `.preprocessed` 가 있으면 건너뛰고 `--force` 로 다시 한다. (`scan-clean` 은 입력 이미지 옆에 `.done` 을 남긴다.)
 - 한국어 OCR 모델(약 23MB)은 첫 실행 때 한 번 내려받는다.
 
 ## 개발

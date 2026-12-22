@@ -12,7 +12,9 @@ pdf 를 생략하면 config 의 exam.inbox 폴더(하위 폴더 포함)에 있�
   page_N.json  {lines: [{text, box, conf}], low_conf: [...], figures: [...]}
   overview_N.png 그림 후보에 번호를 표시한 축소 이미지 (후보 검수용)
   summary.json 전체 요약 (confidence 통계, 그림 후보 수, 경과 시간)
-  .done        완료 마커 (--force 로 무시)
+  .preprocessed  전처리 완료 마커 (--force 로 무시)
+
+변환 전체가 끝났다는 .done 은 여기서 만들지 않는다. docx 까지 만든 뒤 exam-report 가 만든다.
 
 stdout은 --json 요약 전용, 진행 로그는 stderr.
 """
@@ -144,15 +146,27 @@ def ocr_page(engine, img, conf_threshold, fig_min_area):
     return lines, low_conf, figures
 
 
+PREPROCESSED = ".preprocessed"  # 전처리(렌더링+OCR)가 끝남
+DONE = ".done"                  # 변환 전체(docx + 보고서)가 끝남. exam-report 가 만든다
+
+
+def is_converted(out_dir):
+    out_dir = Path(out_dir)
+    return (out_dir / DONE).exists() and (out_dir / "report.json").exists()
+
+
 def preprocess(pdf_path, cfg, limit=None, force=False):
     log = sys.stderr  # stdout 은 --json 요약 전용
     pdf_path = Path(pdf_path)
     out_dir = Path(cfg["out"]) / pdf_path.stem
-    done_marker = out_dir / ".done"
-    if done_marker.exists() and not force:
+    marker = out_dir / PREPROCESSED
+    # 변환까지 끝난 폴더(.done)도 전처리는 끝난 것이다 (예전 버전은 전처리 마커로 .done 을 썼다)
+    if (marker.exists() or (out_dir / DONE).exists()) and not force:
         summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
         summary["skipped"] = True
-        print(f"[skip] already done: {out_dir}", file=log)
+        summary["converted"] = is_converted(out_dir)
+        print(f"[skip] already preprocessed: {out_dir}"
+              f"{' (converted)' if summary['converted'] else ''}", file=log)
         return summary
 
     t0 = time.time()
@@ -204,11 +218,13 @@ def preprocess(pdf_path, cfg, limit=None, force=False):
         "elapsed_s": round(time.time() - t0, 1),
         "pages": page_reports,
         "skipped": False,
+        "converted": False,
     }
+    (out_dir / DONE).unlink(missing_ok=True)  # 다시 전처리했으면 이전 변환 결과는 더 이상 유효하지 않다
     (out_dir / "summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     if not limit:
-        done_marker.touch()
+        marker.touch()
     print(f"[done] pages={len(pages)} lines={summary['lines']} low_conf={summary['low_conf_lines']} "
           f"figures={summary['figures']} elapsed={summary['elapsed_s']}s", file=log)
     return summary
@@ -221,8 +237,8 @@ def main(argv=None):
     p.add_argument("pdf", nargs="?", help="시험지 PDF 경로 (생략하면 config exam.inbox 의 미처리 PDF 전부)")
     p.add_argument("-c", "--config", default="config.yaml")
     p.add_argument("--out", help="결과 폴더 (기본: config exam.out)")
-    p.add_argument("--limit", type=int, help="앞 N페이지만 처리 (테스트용, .done 미생성)")
-    p.add_argument("--force", action="store_true", help=".done 무시하고 재처리")
+    p.add_argument("--limit", type=int, help="앞 N페이지만 처리 (테스트용, 완료 마커 미생성)")
+    p.add_argument("--force", action="store_true", help="완료 마커를 무시하고 다시 전처리")
     p.add_argument("--json", action="store_true", help="요약 JSON만 stdout으로 출력")
     a = p.parse_args(argv)
 
@@ -257,7 +273,7 @@ def _find_pdfs(inbox, cfg):
 
 
 def _run_inbox(cfg, a):
-    """inbox 폴더(하위 폴더 포함)의 PDF 를 경로순으로 전부 처리한다. 끝난 것은 .done 으로 건너뛴다."""
+    """inbox 폴더(하위 폴더 포함)의 PDF 를 경로순으로 전부 전처리한다. 이미 한 것은 건너뛴다."""
     inbox = Path(cfg["inbox"])
     if not inbox.is_dir():
         emit_json({"error": "inbox dir not found", "path": str(inbox)}, file=sys.stderr)
@@ -275,6 +291,7 @@ def _run_inbox(cfg, a):
             "total": len(results),
             "processed": sum(1 for r in results if not r["skipped"]),
             "skipped": sum(1 for r in results if r["skipped"]),
+            "converted": sum(1 for r in results if r["converted"]),  # docx 까지 끝난 수
             "pdfs": results,
         })
     return 0
