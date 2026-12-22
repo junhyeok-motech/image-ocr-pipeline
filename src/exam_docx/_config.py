@@ -9,6 +9,7 @@ from ._io import read_text_any
 DEFAULTS = {
     "inbox": ".",             # 파일을 지정하지 않았을 때 PDF 를 찾는 폴더
     "out": "exam_out",        # 전처리 결과 폴더
+    "docx_out": "output",     # 최종 .docx 폴더 (inbox 탐색에서 제외)
     "render_width": 1600,
     "render_height": 2266,
     "conf_threshold": 0.85,   # 이 미만이면 저신뢰(확대 검증 대상)로 플래그

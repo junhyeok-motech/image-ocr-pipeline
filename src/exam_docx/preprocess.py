@@ -5,7 +5,7 @@ LLM이 페이지 이미지를 처음부터 읽는 대신, 로컬 OCR로 미리 �
 
   exam-preprocess [pdf] [--out DIR] [--config config.yaml] [--limit N] [--force] [--json]
 
-pdf 를 생략하면 config 의 exam.inbox 폴더에 있는 미처리 PDF 를 전부 처리한다.
+pdf 를 생략하면 config 의 exam.inbox 폴더(하위 폴더 포함)에 있는 미처리 PDF 를 전부 처리한다.
 
 출력 (out/<pdf-stem>/):
   page_N.png   렌더링된 페이지
@@ -240,16 +240,35 @@ def main(argv=None):
     return 0
 
 
+def _find_pdfs(inbox, cfg):
+    """inbox 아래(하위 폴더 포함)의 PDF. 결과 폴더와 점(.)으로 시작하는 폴더는 건너뛴다."""
+    skip = {Path(cfg[k]).resolve() for k in ("out", "docx_out") if cfg.get(k)}
+    found = []
+    for f in inbox.rglob("*"):
+        if f.suffix.lower() != ".pdf" or not f.is_file():
+            continue
+        rel = f.relative_to(inbox)
+        if any(part.startswith(".") for part in rel.parts):
+            continue
+        if any(s == f.resolve() or s in f.resolve().parents for s in skip):
+            continue
+        found.append(f)
+    return sorted(found)
+
+
 def _run_inbox(cfg, a):
-    """inbox 폴더의 PDF 를 이름순으로 전부 처리한다. 끝난 것은 .done 으로 건너뛴다."""
+    """inbox 폴더(하위 폴더 포함)의 PDF 를 경로순으로 전부 처리한다. 끝난 것은 .done 으로 건너뛴다."""
     inbox = Path(cfg["inbox"])
     if not inbox.is_dir():
         emit_json({"error": "inbox dir not found", "path": str(inbox)}, file=sys.stderr)
         return 1
-    pdfs = sorted(f for f in inbox.iterdir() if f.is_file() and f.suffix.lower() == ".pdf")
+    pdfs = _find_pdfs(inbox, cfg)
     if not pdfs:
         print(f"[inbox] PDF 없음: {inbox.resolve()}", file=sys.stderr)
-    results = [preprocess(f, cfg, limit=a.limit, force=a.force) for f in pdfs]
+    # 하위 폴더 구조를 결과 폴더에 그대로 옮긴다 (1211/A.pdf -> <out>/1211/A). 폴더만 다르고
+    # 이름이 같은 PDF 가 서로 덮어쓰지 않게 하기 위함.
+    results = [preprocess(f, dict(cfg, out=str(Path(cfg["out"]) / f.parent.relative_to(inbox))),
+                          limit=a.limit, force=a.force) for f in pdfs]
     if a.json:
         emit_json({
             "inbox": str(inbox),

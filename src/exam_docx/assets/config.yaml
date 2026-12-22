@@ -9,7 +9,7 @@ force: false          # true 면 .done 무시하고 전부 재처리
 
 # exam-to-docx 파이프라인 설정 (exam-preprocess / 스킬이 읽음)
 exam:
-  inbox: .                 # 변환할 시험지 PDF 를 두는 폴더. 파일을 지정하지 않으면 여기의 미처리 PDF 전부
+  inbox: .                 # 변환할 시험지 PDF 를 두는 폴더. 파일을 지정하지 않으면 여기(하위 폴더 포함)의 미처리 PDF 전부
   out: exam_out            # 전처리 결과 폴더 (페이지 PNG + OCR JSON + summary)
   docx_out: output         # 최종 .docx 저장 폴더
   render_width: 1600       # 페이지 렌더링 크기
