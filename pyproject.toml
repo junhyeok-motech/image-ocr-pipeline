@@ -1,0 +1,21 @@
+[project]
+name = "scan-clean"
+version = "0.1.0"
+description = "스캔한 시험지에서 필기를 제거하고 원안으로 복원"
+requires-python = ">=3.10"
+dependencies = [
+  "opencv-python-headless>=4.8",
+  "numpy>=1.24",
+  "rapidocr-onnxruntime>=1.3",
+  "pyyaml>=6",
+]
+
+[project.scripts]
+scan-clean = "scan_clean.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/scan_clean"]

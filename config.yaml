@@ -1,0 +1,8 @@
+# scan-clean 설정. CLI 인자가 있으면 그게 우선.
+scans: scans          # 스캔이 들어오는 폴더
+out: cleaned          # 결과 폴더
+blank: null           # 원안(빈 시험지) 이미지 경로. null 이면 흰색으로 채움
+concurrency: 2        # 동시 처리 프로세스 수
+dark: 160             # 어두운 픽셀 임계값 (0-255). 연필이 안 지워지면 올림
+pad: 2                # 인쇄 글자 보호 박스 여유 px
+force: false          # true 면 .done 무시하고 전부 재처리
