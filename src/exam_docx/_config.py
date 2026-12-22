@@ -18,7 +18,7 @@ DEFAULTS = {
     "answer_conf_threshold": 0.8,  # 정답 신뢰도. 미만이면 사람 확인 필요로 표시
     "models": {               # Antigravity 서브에이전트 모델 등급 (inherit/flash/pro)
         "vision": "flash",    # 이미지 판독·검수 (exam-vision)
-        "answer": "pro",      # 정답·해설 작성·검증 (exam-answer)
+        "answer": "inherit",  # 정답·해설 작성·검증 (exam-answer). 대화에서 고른 모델을 그대로 쓴다
     },
 }
 

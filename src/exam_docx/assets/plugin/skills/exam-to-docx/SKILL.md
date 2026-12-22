@@ -52,7 +52,8 @@ exam-setup
 - `inbox`: 변환할 PDF 를 두는 폴더 (기본은 작업 폴더, 하위 폴더 포함)
 - `out`: 전처리 결과 폴더 / `docx_out`: 최종 .docx 폴더
 - `conf_threshold`: OCR 저신뢰 기준 / `answer_conf_threshold`: 정답 '사람 확인 필요' 기준
-- `models.vision`, `models.answer`: 두 서브에이전트의 모델 등급 (보고서에 적는 용도로만 읽는다)
+- `models.vision`, `models.answer`: 두 서브에이전트의 모델 등급 (보고서에 적는 용도로만 읽는다).
+  `inherit` 는 지금 대화의 모델을 뜻하므로, 보고서에는 `inherit: <현재 모델 이름>` 으로 적는다
 
 사용자가 파일을 지정했으면 그 파일을, 지정하지 않았으면 `inbox` 의 미처리 PDF 전부를 대상으로 한다.
 

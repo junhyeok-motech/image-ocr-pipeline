@@ -75,8 +75,9 @@ def main(argv=None):
     bad = {k: v for k, v in models.items() if k not in roles or v not in MODEL_TIERS}
     if bad:
         print(f"config.yaml 의 exam.models 가 잘못되었습니다: {bad}\n"
-              f"역할: {', '.join(roles)} / 허용값: {', '.join(MODEL_TIERS)} "
-              f"(Antigravity 서브에이전트 모델 등급)", file=sys.stderr)
+              f"역할: {', '.join(roles)} / 허용값: {', '.join(MODEL_TIERS)}\n"
+              f"Antigravity 서브에이전트는 모델 이름(Neon, Helium 등)을 받지 않고 등급만 받습니다. "
+              f"특정 모델을 쓰려면 inherit 로 두고 대화를 그 모델로 시작하세요.", file=sys.stderr)
         return 1
     plugin_dir = install_plugin(work, models)
 

@@ -13,7 +13,7 @@ report_input.json 형식 (모든 키 선택, 없는 항목은 '미보고'로 표
               "questions": 24, "figures_inserted": 12},
   "answers": [{"q": "1", "answer": "③", "confidence": 0.95, "note": ""}],
   "usage": [{"role": "vision", "model": "exam-vision (flash)", "calls": 7, "tokens": null},
-            {"role": "answer", "model": "exam-answer (pro)", "calls": 2, "tokens": 18000}]
+            {"role": "answer", "model": "exam-answer (inherit: Gemini Neon)", "calls": 2, "tokens": 18000}]
 }
 
 두 신뢰도는 출처가 다르므로 절대 합치지 않는다:

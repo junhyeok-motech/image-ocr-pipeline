@@ -34,7 +34,7 @@ exam-setup
 ## 사용
 
 1. 작업 폴더에 시험지 PDF를 넣는다.
-2. Antigravity 에서 그 폴더를 열고 새 대화에 `/exam-to-docx` 를 입력한다
+2. Antigravity 에서 그 폴더를 열고, 정답 검증에 쓸 모델을 고른 새 대화에 `/exam-to-docx` 를 입력한다
    ("이 시험지 워드로 변환해줘"처럼 말해도 된다).
 3. 에이전트가 미처리 PDF를 찾아 변환하고, 마지막에 보고서를 보여준다.
 
@@ -55,11 +55,21 @@ exam:
   answer_conf_threshold: 0.8   # 정답 확신도. 미만 문항은 '사람 확인 필요'
   models:
     vision: flash          # 이미지 판독 담당 (exam-vision)
-    answer: pro            # 정답 검증 담당 (exam-answer)
+    answer: inherit        # 정답 검증 담당 (exam-answer)
 ```
 
-`models` 는 Antigravity 서브에이전트의 모델 등급으로, `flash` · `pro` · `inherit`(대화에서 고른
-모델 그대로) 중 하나다. 바꾼 뒤에는 `exam-setup` 을 다시 실행하고 새 대화를 연다.
+`models` 는 Antigravity 서브에이전트의 모델 등급이다. 모델 이름(Neon, Helium 등)은 쓸 수 없고
+아래 셋 중 하나만 된다. 바꾼 뒤에는 `exam-setup` 을 다시 실행하고 새 대화를 연다.
+
+| 값 | 뜻 |
+| --- | --- |
+| `inherit` | 대화창에서 고른 모델을 그대로 쓴다 |
+| `flash` | 대화창 모델과 무관하게 가벼운 등급으로 고정 |
+| `pro` | 대화창 모델과 무관하게 상위 등급으로 고정 |
+
+기본 구성에서는 **대화를 정답 검증에 쓸 모델(예: Gemini Neon)로 시작한다.** 정답 검증은 그
+모델로, 이미지 판독은 가벼운 등급으로 돈다. `flash` · `pro` 가 실제로 어느 모델인지는
+Antigravity 문서에 없으므로, 한 번 실행한 뒤 사용량 화면에서 확인한다.
 
 같은 파일 위쪽의 `scans` · `out` · `blank` · `dark` 등은 필기 제거 도구 `scan-clean` 의 설정이다.
 `scan-clean` 은 인쇄 글자를 찾을 때 `exam.ocr_lang` 의 언어 모델을 쓴다.
