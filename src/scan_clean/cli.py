@@ -19,6 +19,8 @@ import cv2
 import numpy as np
 import yaml
 
+from exam_docx._io import emit_json, safe_stdio
+
 from . import __version__
 
 EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
@@ -54,6 +56,7 @@ def _imwrite(path, img):
 def _init(blank_path):
     """워커 프로세스마다 OCR 엔진·원안 1회 로드"""
     global _engine, _blank
+    safe_stdio()  # 워커는 별도 프로세스라 다시 적용해야 로그 인코딩이 섞이지 않음
     from rapidocr import RapidOCR
     _engine = RapidOCR()
     _blank = _imread(blank_path) if blank_path else None
@@ -122,6 +125,7 @@ def load_config(path):
 
 
 def main(argv=None):
+    safe_stdio()
     p = argparse.ArgumentParser(prog="scan-clean", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-c", "--config", default="config.yaml", help="설정 파일 (기본 config.yaml)")
@@ -147,7 +151,7 @@ def main(argv=None):
     src_dir = Path(cfg["scans"])
     out_dir = Path(cfg["out"])
     if not src_dir.is_dir():
-        print(json.dumps({"error": "scans dir not found", "path": str(src_dir)}), file=sys.stderr)
+        print(json.dumps({"error": "scans dir not found", "path": str(src_dir)}, ensure_ascii=True), file=sys.stderr)
         return 1
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -185,7 +189,7 @@ def main(argv=None):
     print(f"[done] processed={report['processed']} failed={report['failed']} "
           f"skipped={skipped} elapsed={report['elapsed_s']}s", file=log)
     if a.json:
-        print(json.dumps(report, ensure_ascii=False))
+        emit_json(report)
     return 0 if report["failed"] == 0 else 2
 
 

@@ -16,21 +16,28 @@ description: >-
 ## 0. 설치 확인
 
 ```
-exam-preprocess --help
+exam-setup --version
 ```
 
-없으면:
+없으면 (uv 가 없으면 먼저 https://docs.astral.sh/uv/ 의 OS별 설치 명령 실행):
 
 ```
 uv tool install git+https://github.com/junhyeok-motech/image-ocr-pipeline
+exam-setup --json
 ```
 
-(uv가 없으면 먼저 https://astral.sh/uv 설치. 설치되는 명령: `exam-preprocess`,
-`exam-pdf-tools`, `exam-contact-sheet`, `scan-clean`)
+- 설치되는 명령: `exam-setup`, `exam-preprocess`, `exam-pdf-tools`, `exam-contact-sheet`,
+  `exam-build`, `scan-clean`
+- `exam-setup` 은 스킬을 전역 스킬 폴더(`~/.gemini/config/skills/`)에 복사하고,
+  **현재 작업 폴더에 `config.yaml` 이 없으면 기본 템플릿을 생성**합니다
+  (있으면 건드리지 않음). 작업 폴더에서 실행하세요.
+- 업데이트: `uv tool upgrade image-ocr-pipeline` 후 `exam-setup` 재실행.
+- 모든 명령은 Windows/macOS/Linux 에서 동일합니다. 셸 전용 문법(파이프, `&&`,
+  작은따옴표 JSON 등)에 의존하지 말고 명령을 한 줄씩 실행합니다.
 
 ## 1. 설정 로드 (config.yaml)
 
-작업 폴더의 `config.yaml`의 `exam:` 섹션을 먼저 읽습니다. 사용자가 보고 수정하는 파일이므로
+작업 폴더의 `config.yaml`의 `exam:` 섹션을 먼저 읽습니다 (없으면 `exam-setup` 실행). 사용자가 보고 수정하는 파일이므로
 **여기 지정된 값(모델·경로)을 임의 변경하지 않고 그대로 따릅니다.**
 
 - `exam.models.vision`: 이미지 판독·크롭 검수용 **하위 모델** (예: `Gemini Hydrogen`)
@@ -68,31 +75,36 @@ exam-preprocess <시험지.pdf> --json
 ## 3. 그림 크롭 및 검수
 
 ```
-exam-pdf-tools crop <page.png> <fig.png> <x> <y> <w> <h> '[[0.0,0.0,0.22,0.11]]'
+exam-pdf-tools crop <page.png> <fig.png> <x> <y> <w> <h> 0.0 0.0 0.22 0.11
 exam-contact-sheet <figsDir> <sheet.png> 3
 ```
 
-- 모서리에 필기·채점 선이 걸치면 whiteRects(크롭 결과 기준 정규화 [x,y,w,h])로 지웁니다.
+- 모서리에 필기·채점 선이 걸치면 뒤에 whiteRects(크롭 결과 기준 정규화 x y w h 를
+  4개씩, 여러 영역이면 이어서 나열)를 붙여 지웁니다. 따옴표·JSON 불필요.
 - 삽화가 2개 이상이면 컨택트 시트 1장으로 **vision 모델이 단 1회** 검수합니다.
   낱장 반복 조회 금지.
 
 ## 4. 워드 문서(.docx) 생성
 
-Python으로 `exam_docx.builder.ExamDocxBuilder`를 사용합니다 (외부 CLI 불필요,
-표준 라이브러리 zip/XML 검증 내장):
+빌드 스크립트(`build.py`)를 작성해 **`exam-build build.py`** 로 실행합니다.
+(`python build.py` 가 아님 — 패키지는 uv tool 격리 환경에 있어 시스템 python 에서는
+import 되지 않습니다. `exam-build` 는 OS·python 설치 여부와 무관하게 동작합니다.)
 
 ```python
+# build.py
 from exam_docx.builder import ExamDocxBuilder
 b = ExamDocxBuilder(header_prefix="2026학년도 2학년 2학기 2차 정기시험",
                     school_subject="양일중학교 과학", exam_date="2026년 12월 8일 3교시 시행",
                     assets_dir="exam_out/figs")
 b.add(b.q_stem("1. 다음 설명으로 옳은 것은? [4점]"))
+b.add(b.image_para("fig1.png", width_mm=60))   # 크기는 파일에서 자동 판독
 b.add(b.bogi_box(["ㄱ. ...", "ㄴ. ..."]))
 b.add(b.choice_grid_5("①", "②", "③", "④", "⑤"))
 b.set_answer_key_page(answers=[("1", "①"), ...], explanations=[("1. [정답 ①]", "..."), ...])
 b.save("output/시험지명.docx")
 ```
 
+- 경로는 `/` 구분자나 `pathlib.Path` 로 작성합니다 (백슬래시 하드코딩 금지).
 - 레이아웃 스펙(A4 2단, 머리글/바닥글, 글꼴, keep_next 묶음)은 빌더가 자동 보장합니다.
 - 최종 .docx는 `config.yaml`의 `exam.docx_out` 폴더에 저장합니다 (사용자 지정 경로 우선).
 - `save()`가 OOXML 스키마 검증을 통과하지 못하면 예외를 던지므로, 성공 메시지

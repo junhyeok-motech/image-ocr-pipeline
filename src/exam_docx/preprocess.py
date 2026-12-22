@@ -14,6 +14,7 @@ LLM이 페이지 이미지를 처음부터 읽는 대신, 로컬 OCR로 미리 �
 stdout은 --json 요약 전용, 진행 로그는 stderr.
 """
 import argparse
+import contextlib
 import json
 import sys
 import time
@@ -24,6 +25,7 @@ import numpy as np
 import yaml
 
 from . import pdf_tools
+from ._io import emit_json, safe_stdio
 
 DEFAULTS = {
     "out": "exam_out",        # 전처리 결과 폴더
@@ -127,7 +129,8 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
 
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
-    n_pages = pdf_tools.render(pdf_path, out_dir, cfg["render_width"], cfg["render_height"])
+    with contextlib.redirect_stdout(log):  # stdout은 --json 요약 전용
+        n_pages = pdf_tools.render(pdf_path, out_dir, cfg["render_width"], cfg["render_height"])
     pages = sorted(out_dir.glob("page_*.png"),
                    key=lambda p: int(p.stem.split("_")[1]))
     if limit:
@@ -191,6 +194,7 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
 
 
 def main(argv=None):
+    safe_stdio()
     p = argparse.ArgumentParser(prog="exam-preprocess", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("pdf", help="시험지 PDF 경로")
@@ -205,11 +209,11 @@ def main(argv=None):
     if a.out:
         cfg["out"] = a.out
     if not Path(a.pdf).is_file():
-        print(json.dumps({"error": "pdf not found", "path": a.pdf}), file=sys.stderr)
+        print(json.dumps({"error": "pdf not found", "path": a.pdf}, ensure_ascii=True), file=sys.stderr)
         return 1
     summary = preprocess(a.pdf, cfg, limit=a.limit, force=a.force)
     if a.json:
-        print(json.dumps(summary, ensure_ascii=False))
+        emit_json(summary)
     return 0
 
 

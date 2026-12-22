@@ -11,6 +11,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from ._io import safe_stdio
+
 CELL_W = 460
 CELL_H = 260
 MARGIN = 18
@@ -50,6 +52,7 @@ def build(figs_dir, out_png, cols=3):
 
 
 def main(argv=None):
+    safe_stdio()
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) < 2:
         print("Usage: exam-contact-sheet <figsDir> <outPng> [cols=3]", file=sys.stderr)

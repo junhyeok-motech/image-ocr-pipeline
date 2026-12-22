@@ -4,16 +4,19 @@ macOS 전용 pdf_tools.js(PDFKit/osascript)를 pypdfium2 + Pillow로 대체.
 사용법은 원본 JS와 동일:
 
   exam-pdf-tools render <pdfPath> <outDir> [width=1600] [height=2266]
-  exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRectsJSON]
+  exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRects...]
 
-whiteRectsJSON 예: '[[0.0,0.0,0.22,0.11]]'  (크롭 결과 기준 좌상단 정규화 [x,y,w,h])
+whiteRects: 크롭 결과 기준 좌상단 정규화 x y w h 를 4개씩 나열 (여러 개면 이어서).
+  예: 0.0 0.0 0.22 0.11        (JSON '[[0.0,0.0,0.22,0.11]]' 형식도 허용)
 """
-import json
+import re
 import sys
 from pathlib import Path
 
 import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
+
+from ._io import safe_stdio
 
 
 def render(pdf_path, out_dir, width=1600, height=2266):
@@ -59,7 +62,20 @@ def crop(src_png, dst_png, x_frac, y_frac, w_frac, h_frac, white_rects=None):
     return cw, ch
 
 
+def parse_white_rects(args):
+    """whiteRects 인자 파싱. 셸마다 따옴표·쉼표 처리가 달라 형식을 가리지 않는다.
+
+    '[[0,0,0.2,0.1]]' (JSON) / 0,0,0.2,0.1 / 0 0 0.2 0.1 0.5 0.5 0.1 0.1 모두 허용.
+    숫자가 4의 배수가 아니면 None.
+    """
+    nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", " ".join(args))]
+    if len(nums) % 4:
+        return None
+    return [nums[i:i + 4] for i in range(0, len(nums), 4)]
+
+
 def main(argv=None):
+    safe_stdio()
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         print("Usage: exam-pdf-tools <render|crop> ...", file=sys.stderr)
@@ -76,12 +92,15 @@ def main(argv=None):
         render(pdf_path, out_dir, w, h)
     elif cmd == "crop":
         if len(argv) < 7:
-            print("Usage: exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRectsJSON]",
+            print("Usage: exam-pdf-tools crop <srcPng> <dstPng> <xFrac> <yFrac> <wFrac> <hFrac> [whiteRects...]",
                   file=sys.stderr)
             return 1
         src, dst = argv[1], argv[2]
         x, y, w, h = (float(v) for v in argv[3:7])
-        rects = json.loads(argv[7]) if len(argv) > 7 else []
+        rects = parse_white_rects(argv[7:])
+        if rects is None:
+            print("whiteRects: 숫자가 4개씩(x y w h) 이어야 합니다", file=sys.stderr)
+            return 1
         crop(src, dst, x, y, w, h, rects)
     else:
         print(f"Unknown command: {cmd}", file=sys.stderr)

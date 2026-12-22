@@ -23,6 +23,8 @@ uv tool install git+https://github.com/junhyeok-motech/image-ocr-pipeline
 scan-clean --json
 ```
 
+(`config.yaml` 템플릿은 `exam-setup` 으로 생성)
+
 없거나 덮어쓸 때:
 
 ```

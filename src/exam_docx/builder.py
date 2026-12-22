@@ -129,8 +129,12 @@ class ExamDocxBuilder:
                              "target": f"media/image{self._img_counter}.png"})
         return rid
 
-    def image_para(self, filename, width_mm, orig_w, orig_h, before=30, after=30, jc="center"):
+    def image_para(self, filename, width_mm, orig_w=None, orig_h=None, before=30, after=30, jc="center"):
         rid = self.register_image(filename)
+        if not orig_w or not orig_h:
+            from PIL import Image
+            with Image.open(self._images[-1]["src"]) as im:
+                orig_w, orig_h = im.size
         cx = round(width_mm * 36000.0)
         cy = round(cx * float(orig_h) / float(orig_w))
         docpr_id = self._img_counter + 100
