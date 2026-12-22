@@ -50,6 +50,7 @@ exam:
   inbox: .                 # 변환할 PDF 를 두는 폴더
   out: exam_out            # 전처리 결과 폴더
   docx_out: output         # 최종 .docx 폴더
+  ocr_lang: korean         # OCR 인식 언어 (scan-clean 도 이 값을 쓴다)
   conf_threshold: 0.85     # OCR 신뢰도. 미만 라인은 이미지로 다시 확인
   answer_conf_threshold: 0.8   # 정답 확신도. 미만 문항은 '사람 확인 필요'
   models:
@@ -61,6 +62,7 @@ exam:
 모델 그대로) 중 하나다. 바꾼 뒤에는 `exam-setup` 을 다시 실행하고 새 대화를 연다.
 
 같은 파일 위쪽의 `scans` · `out` · `blank` · `dark` 등은 필기 제거 도구 `scan-clean` 의 설정이다.
+`scan-clean` 은 인쇄 글자를 찾을 때 `exam.ocr_lang` 의 언어 모델을 쓴다.
 
 ## 구성
 
