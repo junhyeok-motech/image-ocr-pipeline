@@ -19,6 +19,7 @@ exam-pdf-tools = "exam_docx.pdf_tools:main"
 exam-preprocess = "exam_docx.preprocess:main"
 exam-contact-sheet = "exam_docx.contact_sheet:main"
 exam-build = "exam_docx.build_cli:main"
+exam-report = "exam_docx.report:main"
 exam-setup = "exam_docx.setup_cli:main"
 
 [dependency-groups]

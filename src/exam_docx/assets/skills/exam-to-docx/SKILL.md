@@ -27,7 +27,7 @@ exam-setup --json
 ```
 
 - 설치되는 명령: `exam-setup`, `exam-preprocess`, `exam-pdf-tools`, `exam-contact-sheet`,
-  `exam-build`, `scan-clean`
+  `exam-build`, `exam-report`, `scan-clean`
 - `exam-setup` 은 스킬을 전역 스킬 폴더(`~/.gemini/config/skills/`)에 복사하고,
   **현재 작업 폴더에 `config.yaml` 이 없으면 기본 템플릿을 생성**합니다
   (있으면 건드리지 않음). 작업 폴더에서 실행하세요.
@@ -43,7 +43,7 @@ exam-setup --json
 - `exam.models.vision`: 이미지 판독·크롭 검수용 **하위 모델** (예: `Gemini Hydrogen`)
 - `exam.models.answer`: 정답·해설 작성·검증용 **상위 모델** (예: `Gemini Neon (High)`)
 - `exam.out` / `exam.docx_out`: 전처리 결과·최종 .docx 기본 경로
-- `exam.conf_threshold`: OCR 저신뢰 판정 기준
+- `exam.conf_threshold`: OCR 저신뢰 판정 기준 / `exam.answer_conf_threshold`: 정답 '사람 확인 필요' 기준
 
 **역할 분리 (필수)**: 페이지·크롭 이미지를 읽는 모든 작업은 `invoke_subagent`에
 `Model: "<exam.models.vision>"`을 명시해 하위 모델로 수행하고, 정답·해설의 풀이·검증은
@@ -55,7 +55,8 @@ exam-setup --json
 exam-preprocess <시험지.pdf> --json
 ```
 
-- 결과: `exam_out/<시험지명>/page_N.png`(렌더링), `page_N.json`(OCR 초안), `summary.json`
+- 결과: `exam_out/<시험지명>/page_N.png`(렌더링), `page_N.json`(OCR 초안),
+  `overview_N.png`(그림 후보 개요), `summary.json`
 - 이미 처리된 PDF는 `.done` 마커로 건너뜁니다. 재처리는 `--force`.
 - stdout의 JSON 요약만 읽습니다 (진행 로그는 stderr).
 
@@ -65,8 +66,13 @@ exam-preprocess <시험지.pdf> --json
    읽지 않는다.
 2. `low_conf` 인덱스의 라인, 원문자(ⓐ·㉠·①)·특수기호 의심 라인, 밑줄/굵게 서식이
    필요한 영역만 `exam-pdf-tools crop`으로 확대 크롭해 **vision 모델**로 1회 묶음 검증한다.
-3. `figures`는 그림(삽화·그래프·표) 후보의 정규화 [x,y,w,h]다. 이 좌표로
-   `exam-pdf-tools crop`을 바로 호출한다 (좌표를 눈으로 다시 잡지 않는다).
+3. `figures`는 그림(삽화·그래프) 후보의 정규화 [x,y,w,h]다. 후보는 **확정이 아니다** —
+   긴 선으로 이어진 그림은 조각나고, 필기 낙서가 잡히거나 그림이 누락될 수 있다.
+   그래서 페이지마다 `overview_N.png`(후보에 번호를 표시한 800px 축소 이미지)를
+   **vision 모델이 1회만** 보고 후보를 확정한다: 맞는 번호는 그대로 쓰고, 조각난 것은
+   합친 범위(최소 x,y ~ 최대 x+w,y+h)로, 누락된 그림은 좌표를 추가하고, 필기·빈 영역은
+   버린다. 원본 `page_N.png` 전체를 읽는 것보다 훨씬 저렴하다. 표는 그림으로 자르지 말고
+   OCR 텍스트로 `simple_table` 을 만든다.
 4. 전사 세부 규칙(원문 절대 유지, 필기 제외, 원문자 적극 판독)은
    [references/typing_rules.md](./references/typing_rules.md)를 엄격히 따른다.
 5. 필기가 심해 OCR 품질이 낮으면(평균 conf < 0.7) `scan-clean`으로 필기를 먼저 지운 뒤
@@ -116,20 +122,45 @@ b.save("output/시험지명.docx")
   전사가 끝난 텍스트만 입력하므로 이미지 토큰이 들지 않습니다.
 - 모든 정답은 학생 채점 흔적에 의존하지 않고 지문과 교과 지식으로 직접 검증하며,
   배점 합계가 만점과 일치하는지 확인합니다.
+- **문항별 확신도(confidence 0~1)를 반드시 함께 산출**합니다. answer 모델이 각 문항을
+  풀이한 뒤 스스로 매기며, 기준은: 풀이가 하나로 확정되고 검산까지 일치하면 0.95 이상,
+  전사 불확실(저신뢰·판독 불가 라인이 조건에 포함)이나 그림 판독에 의존하면 0.8 미만,
+  복수 정답 가능성·조건 누락 의심이면 0.6 이하. 낮게 준 이유는 note 에 한 줄로 남깁니다.
 - 마지막 페이지 규격: 상단 1단 정답표(회색 헤더 2줄 그리드) + 연속 구역 2단 해설,
   `col_break`로 좌우 균형, 정확히 1페이지 (빌더 `set_answer_key_page`가 처리).
 
 ## 6. 최종 보고 (필수)
 
-작업 종료 시 사용자에게 다음을 **반드시 한 번에 보고**합니다:
+보고서는 직접 쓰지 않고 **`exam-report` 로 생성**합니다. 먼저 전처리 폴더
+(`exam_out/<시험지명>/`)에 `report_input.json` 을 작성합니다:
 
-1. **결과 폴더**: 전처리 폴더(`exam_out/<시험지명>/`)와 최종 .docx 경로
-2. **처리 내역**: 처리/건너뜀(.done) 페이지 수, 전사 문항 수, 삽입 그림 수
-3. **confidence**: `summary.json`의 avg_conf / min_conf / low_conf_lines 수와
-   확대 검증으로 교정한 라인 수, `[판독 불가]` 표기 수
-4. **총 사용량**: 이번 작업에서 사용한 모델 호출 횟수를 모델별로 집계
-   (vision 모델 이미지 읽기 N회, answer 모델 호출 N회), 환경이 토큰 수를 제공하면
-   토큰 수도 함께 보고
+```json
+{
+  "docx": "output/시험지명.docx",
+  "parsing": {"verified_lines": 128, "corrected_lines": 31, "unreadable": 0,
+              "questions": 24, "figures_inserted": 12},
+  "answers": [{"q": "1", "answer": "③", "confidence": 0.95, "note": ""}],
+  "usage": [{"role": "vision", "model": "<exam.models.vision>", "calls": 7, "tokens": null},
+            {"role": "answer", "model": "<exam.models.answer>", "calls": 2, "tokens": 18000}]
+}
+```
+
+- `parsing.verified_lines`: 저신뢰(`low_conf`) 라인 중 vision 모델로 실제 확대 검증한 수.
+  `corrected_lines`: 그중 OCR 초안과 달라 고친 수. `unreadable`: `[판독 불가]` 표기 수.
+- `answers`: **전 문항** 정답과 5단계에서 산출한 confidence.
+- `usage`: 이번 작업의 모델 호출 횟수를 역할별로 정직하게 집계 (메인 에이전트 자신의
+  사용도 `role: "main"` 으로 추가). 환경이 토큰 수를 제공하지 않으면 `null`.
+
+그다음 실행하고, **출력된 보고서를 수정 없이 그대로** 사용자에게 전달합니다:
+
+```
+exam-report exam_out/<시험지명>
+```
+
+보고서는 결과 경로·.done 여부, **파싱 신뢰도**(글자를 맞게 옮겼는가)와
+**정답 검증 신뢰도**(정답이 맞는가)를 분리해 보여주고, 기준 미만 문항을
+'사람 확인 필요'로 나열하며, 모델별 사용량을 적습니다. 두 신뢰도를 하나로 합쳐
+말하지 않습니다. `주의` 항목이 나오면 누락된 입력을 채워 다시 실행합니다.
 
 ## 규칙 요약
 

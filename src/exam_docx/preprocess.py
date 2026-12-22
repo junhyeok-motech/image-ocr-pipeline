@@ -8,6 +8,7 @@ LLM이 페이지 이미지를 처음부터 읽는 대신, 로컬 OCR로 미리 �
 출력 (out/<pdf-stem>/):
   page_N.png   렌더링된 페이지
   page_N.json  {lines: [{text, box, conf}], low_conf: [...], figures: [...]}
+  overview_N.png 그림 후보에 번호를 표시한 축소 이미지 (후보 검수용)
   summary.json 전체 요약 (confidence 통계, 그림 후보 수, 경과 시간)
   .done        완료 마커 (--force 로 무시)
 
@@ -34,6 +35,7 @@ DEFAULTS = {
     "conf_threshold": 0.85,   # 이 미만이면 저신뢰(확대 검증 대상)로 플래그
     "fig_min_area": 0.005,    # 페이지 면적 대비 그림 후보 최소 비율
     "ocr_lang": "korean",     # OCR 인식 언어 (korean/ch/en/japan ...)
+    "answer_conf_threshold": 0.8,  # 정답 신뢰도. 미만이면 사람 확인 필요로 표시
     "models": {
         "vision": "Gemini Hydrogen",     # 이미지 판독·검수용 하위 모델
         "answer": "Gemini Neon (High)",  # 정답·해설 작성·검증용 상위 모델
@@ -82,22 +84,100 @@ def detect_figures(img, text_boxes, min_area_frac):
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     content = (gray < 200).astype(np.uint8) * 255
 
-    mask = np.zeros((h, w), np.uint8)
+    # 페이지 테두리·단 구분선·<보기> 박스 같은 긴 직선은 모든 것을 한 덩어리로 묶으므로
+    # 먼저 제거한다. 스캔 기울기를 견디도록 직선 수직 방향으로 살짝 부풀린 뒤 검출.
+    hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, int(w * 0.30)), 1))
+    vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(40, int(h * 0.20))))
+    hor = cv2.morphologyEx(cv2.dilate(content, np.ones((5, 1), np.uint8)), cv2.MORPH_OPEN, hk)
+    ver = cv2.morphologyEx(cv2.dilate(content, np.ones((1, 5), np.uint8)), cv2.MORPH_OPEN, vk)
+    long_lines = cv2.dilate(cv2.bitwise_or(hor, ver), np.ones((9, 9), np.uint8))
+
+    # 페이지 전체를 가로지르는 구분선(단 구분선·외곽 테두리)은 끊긴 스캔에서도 잡히도록
+    # 투영으로 찾아 페이지 끝까지 벽으로 세운다. 그림 후보는 이 벽을 넘지 못한다.
+    walls = np.zeros((h, w), np.uint8)
+    # 스캔이 조금만 기울어도 직선이 한 열/행에 모이지 않으므로 smear 폭만큼 번지게 한 뒤 센다
+    # (실측: 구분선 0.83~0.88, 일반 본문 약 0.25).
+    # 세로선만 벽으로 쓴다: 가로 방향은 양쪽 단의 본문 줄이 같은 높이에 놓여 오탐한다.
+    smear = max(9, int(w * 0.016))
+    col_ink = (cv2.dilate(content, np.ones((1, smear), np.uint8)) > 0).sum(axis=0)
+    band = smear // 2 + 2
+    for x in np.where(col_ink > h * 0.6)[0]:
+        walls[:, max(0, x - band):x + band + 1] = 255
+
+    text_mask = np.zeros((h, w), np.uint8)
     for x1, y1, x2, y2 in text_boxes:
-        cv2.rectangle(mask, (max(0, x1 - 4), max(0, y1 - 4)),
-                      (min(w, x2 + 4), min(h, y2 + 4)), 255, -1)
+        cv2.rectangle(text_mask, (max(0, x1 - 6), max(0, y1 - 6)),
+                      (min(w, x2 + 6), min(h, y2 + 6)), 255, -1)
+    mask = cv2.bitwise_or(cv2.bitwise_or(long_lines, walls), text_mask)
     nontext = cv2.bitwise_and(content, cv2.bitwise_not(mask))
-    nontext = cv2.morphologyEx(nontext, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    nontext = cv2.morphologyEx(nontext, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))  # 잡티 제거
+    k = max(15, int(w * 0.02))
+    nontext = cv2.morphologyEx(nontext, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    nontext[walls > 0] = 0  # 닫힘 연산이 벽을 넘어 이어붙인 부분을 다시 끊는다
 
     contours, _ = cv2.findContours(nontext, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    figs = []
+    rects = []
     for c in contours:
         x, y, cw, ch = cv2.boundingRect(c)
-        if (cw * ch) / (w * h) >= min_area_frac:
-            figs.append([round(x / w, 4), round(y / h, 4),
-                         round(cw / w, 4), round(ch / h, 4)])
-    figs.sort(key=lambda r: (r[1], r[0]))
+        frac = (cw * ch) / (w * h)
+        # 너무 작은 것(필기 낙서·채점 표시)과 페이지 대부분을 덮는 것은 그림이 아님
+        if frac < min_area_frac or frac > 0.5 or cw < w * 0.06 or ch < h * 0.035:
+            continue
+        # 글자가 대부분인 영역(필기가 덮인 <보기> 박스·지문)은 그림이 아님
+        if text_mask[y:y + ch, x:x + cw].mean() / 255 > 0.3:
+            continue
+        rects.append([x, y, x + cw, y + ch])
+    rects = _merge_overlapping(rects)
+
+    pad = int(w * 0.008)
+    figs = []
+    for x1, y1, x2, y2 in rects:
+        x1, y1 = max(0, x1 - pad), max(0, y1 - pad)
+        x2, y2 = min(w, x2 + pad), min(h, y2 + pad)
+        figs.append([round(x1 / w, 4), round(y1 / h, 4),
+                     round((x2 - x1) / w, 4), round((y2 - y1) / h, 4)])
+    figs.sort(key=lambda r: (r[0] + r[2] / 2 > 0.5, r[1]))  # 읽는 순서: 왼쪽 단 위→아래, 오른쪽 단
     return figs
+
+
+def write_overview(img, figures, path, width=800):
+    """그림 후보를 번호 붙은 빨간 상자로 표시한 축소 개요 이미지를 저장한다.
+
+    후보는 조각나거나(긴 선으로 이어진 그림) 필기를 잘못 잡을 수 있으므로, vision 모델이
+    원본 대신 이 작은 이미지 1장만 보고 후보를 확정·병합·추가하게 하기 위한 것.
+    """
+    h, w = img.shape[:2]
+    canvas = img.copy()
+    for i, (x, y, fw, fh) in enumerate(figures, 1):
+        p1 = (int(x * w), int(y * h))
+        p2 = (int((x + fw) * w), int((y + fh) * h))
+        cv2.rectangle(canvas, p1, p2, (0, 0, 255), max(3, w // 320))
+        cv2.putText(canvas, str(i), (p1[0] + 8, p1[1] + int(w * 0.032)),
+                    cv2.FONT_HERSHEY_SIMPLEX, w / 900, (0, 0, 255), max(3, w // 320))
+    small = cv2.resize(canvas, (width, round(width * h / w)), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".png", small)
+    if ok:
+        buf.tofile(str(path))
+
+
+def _merge_overlapping(rects):
+    """겹치는 사각형(x1,y1,x2,y2)을 하나로 합친다."""
+    rects = [list(r) for r in rects]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(rects)):
+            for j in range(i + 1, len(rects)):
+                a, b = rects[i], rects[j]
+                if a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]:
+                    rects[i] = [min(a[0], b[0]), min(a[1], b[1]),
+                                max(a[2], b[2]), max(a[3], b[3])]
+                    del rects[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return rects
 
 
 def ocr_page(engine, img, conf_threshold, fig_min_area):
@@ -149,9 +229,12 @@ def preprocess(pdf_path, cfg, limit=None, force=False, log=sys.stderr):
             raise ValueError(f"cannot read rendered page: {png}")
         lines, low_conf, figures = ocr_page(engine, img, cfg["conf_threshold"],
                                             cfg["fig_min_area"])
+        overview = out_dir / f"overview_{i}.png"
+        write_overview(img, figures, overview)
         page_json = {
             "page": i,
             "image": png.name,
+            "overview": overview.name,
             "size": [img.shape[1], img.shape[0]],
             "lines": lines,
             "low_conf": low_conf,

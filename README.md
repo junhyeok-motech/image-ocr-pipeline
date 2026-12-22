@@ -62,6 +62,7 @@ exam-pdf-tools render exam.pdf pages/    # 페이지 PNG 렌더링만
 exam-pdf-tools crop page_1.png fig.png 0.1 0.2 0.3 0.25 0 0 0.2 0.1   # 뒤 4개: 흰색으로 지울 영역
 exam-contact-sheet figs/ sheet.png 3     # 크롭 검수용 컨택트 시트
 exam-build build.py                      # ExamDocxBuilder 스크립트 실행 (.docx 생성)
+exam-report exam_out/<시험지명>           # 최종 보고서 (파싱 신뢰도 / 정답 검증 신뢰도 / 사용량)
 ```
 
 - 모든 CLI 는 파이프 출력이 UTF-8 고정, 요약 JSON 은 ASCII 이스케이프라 OS·콘솔 인코딩과 무관.
