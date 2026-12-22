@@ -102,4 +102,3 @@ uv run pytest test -v
 ```
 
 `test/` 는 실제 시험지 스캔을 쓰는 로컬 전용 테스트라 저장소에 올리지 않는다(.gitignore).
-`uv.lock` 은 이 개발 환경을 재현하기 위한 것이고, `uv tool install` 로 설치할 때는 쓰이지 않는다.
