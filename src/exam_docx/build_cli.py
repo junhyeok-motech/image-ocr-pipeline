@@ -6,11 +6,10 @@
 import 할 수 없다. 이 명령은 그 환경의 인터프리터로 스크립트를 실행하므로
 `from exam_docx.builder import ExamDocxBuilder` 가 OS·python 설치 여부와 무관하게 동작한다.
 """
-import runpy
 import sys
 from pathlib import Path
 
-from ._io import safe_stdio
+from ._io import read_text_any, safe_stdio
 
 
 def main(argv=None):
@@ -25,7 +24,8 @@ def main(argv=None):
         return 1
     sys.argv = [str(script)] + list(argv[1:])
     sys.path.insert(0, str(script.resolve().parent))
-    runpy.run_path(str(script), run_name="__main__")
+    code = compile(read_text_any(script), str(script), "exec")
+    exec(code, {"__name__": "__main__", "__file__": str(script)})
     return 0
 
 

@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 import yaml
 
-from exam_docx._io import emit_json, safe_stdio
+from exam_docx._io import emit_json, read_text_any, safe_stdio
 
 from . import __version__
 
@@ -120,7 +120,7 @@ def load_config(path):
     cfg = dict(DEFAULTS)
     p = Path(path)
     if p.exists():
-        cfg.update(yaml.safe_load(p.read_text(encoding="utf-8")) or {})
+        cfg.update(yaml.safe_load(read_text_any(p)) or {})
     return cfg
 
 

@@ -1,82 +1,105 @@
 # image-ocr-pipeline
 
-스캔 시험지 파이프라인 (크로스플랫폼, UV-Python 기반):
+스캔한 시험지 PDF를 워드 문서로 변환하는 Antigravity 플러그인과 명령줄 도구.
+Windows · macOS · Linux 에서 같은 명령으로 동작한다.
 
-1. **scan-clean** — 스캔 이미지에서 필기 제거
-2. **exam-preprocess** — 시험지 PDF 렌더링 + OCR 초안/신뢰도/그림 후보 추출 (LLM 토큰 최적화용 전처리)
-3. **exam-pdf-tools / exam-contact-sheet** — 그림 크롭·검수 유틸
-4. **exam_docx.builder** — 양일중·호곡중 스타일 A4 2단 시험지 .docx 빌더 (strict OOXML)
+글자는 로컬 OCR이 먼저 뽑고, 이미지는 낮은 등급 모델이 필요한 조각만 보고, 높은 등급 모델은
+글로 된 문항만 받아 정답을 검증한다. 모델 사용량을 줄이는 것이 목적이다.
 
-## 설치 (Windows / macOS / Linux 공통)
+## 설치
+
+작업 폴더(시험지 PDF를 둘 폴더)에서 두 줄을 실행한다.
 
 ```
 uv tool install git+https://github.com/junhyeok-motech/image-ocr-pipeline
 exam-setup
 ```
 
-`exam-setup` 은 패키지에 내장된 에이전트 스킬(`exam-to-docx`, `scan-clean`)을 Antigravity 전역
-스킬 폴더(`~/.gemini/config/skills/`)에 복사하고, 현재 폴더에 `config.yaml` 템플릿을 만든다
-(이미 있으면 유지). 프로젝트 한정 설치는 `exam-setup --workspace` (`./.agents/skills/`),
-다른 에이전트는 `--skills-dir <폴더>`.
+`uv` 가 없으면 먼저 설치한다: https://docs.astral.sh/uv/getting-started/installation/
 
-Antigravity 에서는 에이전트에게 이 저장소 주소를 주고 "설치해줘" 라고 하면 위 두 줄을 수행한다.
-업데이트: `uv tool upgrade image-ocr-pipeline` 후 `exam-setup` 재실행.
+- 첫 줄은 명령줄 도구를 설치한다 (컴퓨터에 한 번).
+- 둘째 줄은 **현재 폴더에** Antigravity 플러그인(`.agents/plugins/exam-to-docx/`)과
+  설정 파일(`config.yaml`)을 만든다 (작업 폴더마다 한 번).
 
-## 사용 흐름 (에이전트)
+플러그인은 그 폴더에서만 로드된다. 전역에는 아무것도 설치하지 않으므로 다른 프로젝트의
+에이전트 동작은 바뀌지 않는다.
 
-1. 사용자가 깃헙 주소로 설치 (`uv tool install ...` + `exam-setup`)
-2. 스킬 활성화 → `config.yaml` 로드 (모델·경로 설정)
-3. `exam-preprocess <pdf> --json` 으로 OCR 전처리 → 저신뢰 라인·그림 후보만 선별 검증
-4. `.docx` 생성 → 결과 폴더·.done·confidence·총 사용량 보고
+> **에이전트에게**: 사용자가 이 저장소 주소를 주며 설치를 요청하면, 사용자의 작업 폴더에서 위
+> 두 줄을 한 줄씩 실행한다. 끝나면 "새 대화를 열고 `/exam-to-docx` 를 입력하세요"라고 안내한다
+> (플러그인의 스킬과 서브에이전트는 새 대화부터 로드된다).
+
+업데이트는 `uv tool upgrade image-ocr-pipeline` 후 작업 폴더에서 `exam-setup` 을 다시 실행한다.
+제거는 `uv tool uninstall image-ocr-pipeline` 과 작업 폴더의 `.agents/plugins/exam-to-docx` 삭제.
+
+## 사용
+
+1. 작업 폴더에 시험지 PDF를 넣는다.
+2. Antigravity 에서 그 폴더를 열고 새 대화에 `/exam-to-docx` 를 입력한다
+   ("이 시험지 워드로 변환해줘"처럼 말해도 된다).
+3. 에이전트가 미처리 PDF를 찾아 변환하고, 마지막에 보고서를 보여준다.
+
+보고서에는 결과 파일 위치, 파싱 신뢰도(글자를 맞게 옮겼는가), 정답 검증 신뢰도(정답이 맞는가),
+사람이 확인해야 할 문항, 모델 사용량이 나뉘어 나온다. 이미 변환한 PDF는 건너뛴다.
 
 ## 설정 (config.yaml)
 
-`exam-setup` 이 작업 폴더에 생성한다 (원본: `src/exam_docx/assets/config.yaml`). 작업 폴더에
-있으면 자동 로드, CLI 인자가 우선. 사용자가 직접 보고 수정하는 파일이다.
+`exam-setup` 이 작업 폴더에 만든다. 직접 열어 고치면 된다.
 
 ```yaml
-# scan-clean
-scans: scans        # 스캔 폴더
-out: cleaned        # 결과 폴더
-blank: null         # 원안 이미지, 없으면 흰색
-concurrency: 2
-dark: 160
-pad: 2
-
-# exam-to-docx
 exam:
+  inbox: .                 # 변환할 PDF 를 두는 폴더
   out: exam_out            # 전처리 결과 폴더
   docx_out: output         # 최종 .docx 폴더
-  conf_threshold: 0.85     # OCR 저신뢰 판정 기준
+  conf_threshold: 0.85     # OCR 신뢰도. 미만 라인은 이미지로 다시 확인
+  answer_conf_threshold: 0.8   # 정답 확신도. 미만 문항은 '사람 확인 필요'
   models:
-    vision: "Gemini Hydrogen"     # 이미지 판독용 하위 모델
-    answer: "Gemini Neon (High)"  # 정답 검증용 상위 모델
+    vision: flash          # 이미지 판독 담당 (exam-vision)
+    answer: pro            # 정답 검증 담당 (exam-answer)
 ```
 
-## CLI
+`models` 는 Antigravity 서브에이전트의 모델 등급으로, `flash` · `pro` · `inherit`(대화에서 고른
+모델 그대로) 중 하나다. 바꾼 뒤에는 `exam-setup` 을 다시 실행하고 새 대화를 연다.
+
+같은 파일 위쪽의 `scans` · `out` · `blank` · `dark` 등은 필기 제거 도구 `scan-clean` 의 설정이다.
+
+## 구성
+
+| 구성 요소 | 하는 일 |
+| --- | --- |
+| 스킬 `exam-to-docx` | 변환 절차서. 에이전트가 읽고 따른다 |
+| 스킬 `scan-clean` | 스캔 이미지에서 필기 제거 |
+| 서브에이전트 `exam-vision` | 크롭·개요 이미지 판독 |
+| 서브에이전트 `exam-answer` | 정답 풀이, 해설, 문항별 확신도 |
+
+## 명령
+
+에이전트가 쓰는 명령이지만 직접 실행해도 된다.
 
 ```
-scan-clean --scans ./scans --blank blank.png --out cleaned --json
-exam-preprocess exam.pdf --json          # 렌더링 + OCR + 그림 후보 → exam_out/
-exam-pdf-tools render exam.pdf pages/    # 페이지 PNG 렌더링만
+exam-setup                               # 현재 폴더에 플러그인과 config.yaml 설치
+exam-preprocess --json                   # inbox 의 미처리 PDF 전부: 렌더링 + OCR + 그림 후보
+exam-preprocess exam.pdf --json          # PDF 하나만
+exam-pdf-tools render exam.pdf pages     # 페이지 PNG 렌더링만
+exam-pdf-tools crop page_1.png fig.png 0.1 0.2 0.3 0.25           # 비율 좌표로 자르기
 exam-pdf-tools crop page_1.png fig.png 0.1 0.2 0.3 0.25 0 0 0.2 0.1   # 뒤 4개: 흰색으로 지울 영역
-exam-contact-sheet figs/ sheet.png 3     # 크롭 검수용 컨택트 시트
+exam-contact-sheet figs sheet.png 3      # 자른 그림을 한 장으로 모으기
 exam-build build.py                      # ExamDocxBuilder 스크립트 실행 (.docx 생성)
-exam-report exam_out/<시험지명>           # 최종 보고서 (파싱 신뢰도 / 정답 검증 신뢰도 / 사용량)
+exam-report exam_out/<시험지명>           # 최종 보고서
+scan-clean --scans scans --out cleaned --json   # 필기 제거
 ```
 
-- 모든 CLI 는 파이프 출력이 UTF-8 고정, 요약 JSON 은 ASCII 이스케이프라 OS·콘솔 인코딩과 무관.
-- 인자에 따옴표·JSON·셸 전용 문법이 필요 없도록 설계 (PowerShell/bash/zsh/cmd 동일 명령).
+- 진행 로그는 stderr, stdout 은 `--json` 요약 전용이다.
+- 출력은 UTF-8 로 고정되고 요약 JSON 은 ASCII 로 이스케이프되어, 운영체제나 콘솔 설정과 무관하게 읽힌다.
+- 인자에 따옴표나 JSON 이 필요 없어 PowerShell · bash · zsh · cmd 에서 같은 명령을 쓴다.
+- 처리한 입력에는 `.done` 마커가 생겨 다음 실행 때 건너뛴다. `--force` 로 다시 처리한다.
+- 한국어 OCR 모델(약 23MB)은 첫 실행 때 한 번 내려받는다.
 
-- 처리된 입력은 `.done` 마커가 생기고 다음 실행 때 건너뜀. `--force` 로 전부 재처리.
-- 진행 로그는 stderr, stdout은 `--json` 요약 전용 (에이전트 파싱용).
-
-## 테스트
-
-`test/` 폴더는 로컬 전용 자산(실제 시험지 스캔)을 사용하므로 **git에 올리지 않는다**
-(.gitignore 처리). 로컬에서:
+## 개발
 
 ```
 uv sync
-uv run pytest test/ -v
+uv run pytest test -v
 ```
+
+`test/` 는 실제 시험지 스캔을 쓰는 로컬 전용 테스트라 저장소에 올리지 않는다(.gitignore).
+`uv.lock` 은 이 개발 환경을 재현하기 위한 것이고, `uv tool install` 로 설치할 때는 쓰이지 않는다.

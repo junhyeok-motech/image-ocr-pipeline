@@ -25,7 +25,7 @@ import json
 import sys
 from pathlib import Path
 
-from ._io import emit_json, safe_stdio
+from ._io import emit_json, read_text_any, safe_stdio
 from .preprocess import load_config
 
 
@@ -33,7 +33,7 @@ def build_report(pre_dir, cfg):
     pre_dir = Path(pre_dir)
     summary = json.loads((pre_dir / "summary.json").read_text(encoding="utf-8"))
     inp_path = pre_dir / "report_input.json"
-    inp = json.loads(inp_path.read_text(encoding="utf-8")) if inp_path.exists() else {}
+    inp = json.loads(read_text_any(inp_path)) if inp_path.exists() else {}
     warnings = []
     if not inp_path.exists():
         warnings.append("report_input.json 없음: 검증·정답·사용량이 보고되지 않았습니다")

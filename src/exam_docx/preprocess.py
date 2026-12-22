@@ -3,7 +3,9 @@
 LLM이 페이지 이미지를 처음부터 읽는 대신, 로컬 OCR로 미리 뽑아둔
 텍스트 초안 + 신뢰도 + 그림 후보 영역을 소비하게 하기 위한 CLI.
 
-  exam-preprocess <pdf> [--out DIR] [--config config.yaml] [--limit N] [--force] [--json]
+  exam-preprocess [pdf] [--out DIR] [--config config.yaml] [--limit N] [--force] [--json]
+
+pdf 를 생략하면 config 의 exam.inbox 폴더에 있는 미처리 PDF 를 전부 처리한다.
 
 출력 (out/<pdf-stem>/):
   page_N.png   렌더링된 페이지
@@ -26,19 +28,21 @@ import numpy as np
 import yaml
 
 from . import pdf_tools
-from ._io import emit_json, safe_stdio
+from ._io import emit_json, read_text_any, safe_stdio
 
 DEFAULTS = {
+    "inbox": ".",             # 파일을 지정하지 않았을 때 PDF 를 찾는 폴더
     "out": "exam_out",        # 전처리 결과 폴더
+    "docx_out": "output",     # 최종 .docx 폴더
     "render_width": 1600,
     "render_height": 2266,
     "conf_threshold": 0.85,   # 이 미만이면 저신뢰(확대 검증 대상)로 플래그
     "fig_min_area": 0.005,    # 페이지 면적 대비 그림 후보 최소 비율
     "ocr_lang": "korean",     # OCR 인식 언어 (korean/ch/en/japan ...)
     "answer_conf_threshold": 0.8,  # 정답 신뢰도. 미만이면 사람 확인 필요로 표시
-    "models": {
-        "vision": "Gemini Hydrogen",     # 이미지 판독·검수용 하위 모델
-        "answer": "Gemini Neon (High)",  # 정답·해설 작성·검증용 상위 모델
+    "models": {               # Antigravity 서브에이전트 모델 등급 (inherit/flash/pro)
+        "vision": "flash",    # 이미지 판독·검수 (exam-vision)
+        "answer": "pro",      # 정답·해설 작성·검증 (exam-answer)
     },
 }
 
@@ -59,7 +63,7 @@ def load_config(path="config.yaml"):
     cfg = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
     p = Path(path)
     if p.exists():
-        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(read_text_any(p)) or {}
         exam = raw.get("exam") or {}
         for k, v in exam.items():
             if k == "models" and isinstance(v, dict):
@@ -280,7 +284,7 @@ def main(argv=None):
     safe_stdio()
     p = argparse.ArgumentParser(prog="exam-preprocess", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("pdf", help="시험지 PDF 경로")
+    p.add_argument("pdf", nargs="?", help="시험지 PDF 경로 (생략하면 config exam.inbox 의 미처리 PDF 전부)")
     p.add_argument("-c", "--config", default="config.yaml")
     p.add_argument("--out", help="결과 폴더 (기본: config exam.out)")
     p.add_argument("--limit", type=int, help="앞 N페이지만 처리 (테스트용, .done 미생성)")
@@ -291,12 +295,36 @@ def main(argv=None):
     cfg = load_config(a.config)
     if a.out:
         cfg["out"] = a.out
+    if a.pdf is None:
+        return _run_inbox(cfg, a)
     if not Path(a.pdf).is_file():
         print(json.dumps({"error": "pdf not found", "path": a.pdf}, ensure_ascii=True), file=sys.stderr)
         return 1
     summary = preprocess(a.pdf, cfg, limit=a.limit, force=a.force)
     if a.json:
         emit_json(summary)
+    return 0
+
+
+def _run_inbox(cfg, a):
+    """inbox 폴더의 PDF 를 이름순으로 전부 처리한다. 끝난 것은 .done 으로 건너뛴다."""
+    inbox = Path(cfg["inbox"])
+    if not inbox.is_dir():
+        print(json.dumps({"error": "inbox dir not found", "path": str(inbox)}, ensure_ascii=True),
+              file=sys.stderr)
+        return 1
+    pdfs = sorted(f for f in inbox.iterdir() if f.is_file() and f.suffix.lower() == ".pdf")
+    if not pdfs:
+        print(f"[inbox] PDF 없음: {inbox.resolve()}", file=sys.stderr)
+    results = [preprocess(f, cfg, limit=a.limit, force=a.force) for f in pdfs]
+    if a.json:
+        emit_json({
+            "inbox": str(inbox),
+            "total": len(results),
+            "processed": sum(1 for r in results if not r["skipped"]),
+            "skipped": sum(1 for r in results if r["skipped"]),
+            "pdfs": results,
+        })
     return 0
 
 

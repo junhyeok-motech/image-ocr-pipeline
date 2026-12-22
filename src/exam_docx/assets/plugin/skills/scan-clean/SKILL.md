@@ -13,6 +13,7 @@ scan-clean --version
 
 ```
 uv tool install git+https://github.com/junhyeok-motech/image-ocr-pipeline
+exam-setup
 ```
 
 ## 실행

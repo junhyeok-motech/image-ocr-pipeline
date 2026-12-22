@@ -1,0 +1,7 @@
+{
+  "name": "exam-to-docx",
+  "displayName": "시험지 → 워드 변환",
+  "description": "스캔한 시험지 PDF를 A4 2단 워드 문서로 변환한다. 로컬 OCR 전처리로 이미지 토큰을 줄이고, 이미지 판독과 정답 검증을 서로 다른 모델 등급의 서브에이전트로 나눈다.",
+  "version": "0.4.0",
+  "repository": "https://github.com/junhyeok-motech/image-ocr-pipeline"
+}
